@@ -128,6 +128,30 @@ main{max-width:600px;margin:0 auto;padding:4px 16px 48px}
 .wk-total{margin:0;font-size:14px;font-weight:600}
 .wk-past{margin-top:12px;background:var(--surface);border-radius:12px;padding:4px 14px}
 .wk-past .fold-row:first-child{border-top:0}
+/* Scheduling (week / month focus) */
+.sched-btn{background:none;border:0;padding:4px;color:var(--muted);cursor:pointer;display:grid;place-items:center;border-radius:6px}
+.sched-btn svg{width:18px;height:18px}
+.chip-s{display:inline-flex;align-items:center;border:1.5px solid var(--line);border-radius:999px;padding:1px 8px;font-size:12px;font-weight:600;color:var(--muted);background:transparent;cursor:pointer;white-space:nowrap;line-height:1.5}
+.chip-s.now{border-color:var(--ink);color:var(--ink)}
+.chip-s.over{border-color:var(--bad);background:var(--bad);color:#fff}
+.task.over .label{color:var(--bad);font-weight:600}
+.task .lblwrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.task .lblwrap .label{flex:none}
+.task .lblwrap .meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.sched-pick{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 12px 44px}
+.sched-pick .chip{font-size:13px;padding:5px 11px}
+.sched-pick .chip[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.fgroup{margin:0 0 14px}
+.fgroup h3{margin:0 0 2px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:flex;justify-content:space-between;gap:10px}
+.fgroup h3 span:last-child{text-transform:none;letter-spacing:0;font-weight:500}
+.fgroup.over h3{color:var(--bad)}
+.ahead{display:grid;grid-template-columns:auto 1fr;gap:0 14px;background:var(--surface);border-radius:12px;padding:6px 14px}
+.ahead > div{padding:8px 0;border-top:1px solid var(--rule)}
+.ahead > div:nth-child(-n+2){border-top:0}
+.ahead .m{font-weight:700;white-space:nowrap}
+.ahead .m small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.ahead .items{font-size:14px}
+.ahead .items .none{color:var(--muted)}
 .list-done{margin-top:10px;background:var(--surface);border-radius:12px;padding:6px 14px}
 .list-done .row{justify-content:space-between;padding:8px 0;border-top:1px solid var(--rule);font-size:15px}
 .list-done .row:first-child{border-top:0}
@@ -288,6 +312,12 @@ footer a{color:inherit}
       <div id="upcoming"></div>
     </section>
 
+    <section class="stop" style="--c:#f6a01a" data-section="focus" aria-labelledby="h-focus">
+      <span class="bullet dark" aria-hidden="true">!</span>
+      <div class="head"><h2 id="h-focus">Focus</h2><div class="aside" id="focus-aside"></div></div>
+      <div id="focus"></div>
+    </section>
+
     <section class="stop" style="--c:var(--c-todo)" data-section="todo" aria-labelledby="h-todo">
       <span class="bullet" aria-hidden="true">D</span>
       <div class="head"><h2 id="h-todo">Daily</h2><div class="aside" id="todo-aside"></div></div>
@@ -433,7 +463,7 @@ delete state.reading;
 delete state.workout; delete state.workoutLog;
 function save(){ try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {} }
 
-const ui = { editZip:false, editTasks:false, showLog:false, showAllUp:false, showAddUp:false, showCalHelp:false, showDone:{}, wk:{ open:null, showPast:false, pastOpen:{}, addPast:false }, ctr:{ adding:false, edit:null }, sub:{ adding:false, edit:null }, td:{} };
+const ui = { editZip:false, editTasks:false, showLog:false, showAllUp:false, showAddUp:false, showCalHelp:false, showDone:{}, wk:{ open:null, showPast:false, pastOpen:{}, addPast:false }, ctr:{ adding:false, edit:null }, sub:{ adding:false, edit:null }, td:{}, sched:null, aheadOpen:{} };
 let weatherError = null, sportsError = null, renderedDay = todayKey();
 
 /* ---------- Calendar import from the iOS Shortcut ---------- */
@@ -982,12 +1012,18 @@ function tdPath(key, id){
   return !f ? '' : f.parent ? `${tdPath(key, f.parent)} / ${f.name}` : f.name;
 }
 function tdReset(key){ Object.assign(tdUi(key), { menu:null, newIn:undefined, addIn:null, renameId:null }); }
-function tdItemHtml(key, i){
-  return `<div class="task">
+function tdItemHtml(key, i, where){
+  where = where || 'list';
+  const st = schedStatus(i), meta = [];
+  if (st) meta.push(`<button class="chip-s${st.over ? ' over' : st.now ? ' now' : ''}" data-action="schedOpen" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Scheduled: ${esc(st.long)}. Change">${esc(st.label)}</button>`);
+  if (where === 'focus') meta.push(`<span>${key === 'work' ? 'Work' : 'To Do'}${i.folder ? ` · ${esc(tdPath(key, i.folder))}` : ''}</span>`);
+  const open = ui.sched && ui.sched.list === key && ui.sched.id === i.id && ui.sched.where === where;
+  return `<div class="task${st && st.over ? ' over' : ''}">
       <button class="box" data-action="listCheck" data-list="${key}" data-id="${i.id}" aria-label="Mark “${esc(i.title)}” done"></button>
-      <span class="label" style="flex:1;min-width:0">${esc(i.title)}</span>
-      <button class="xbtn" data-action="listDelete" data-list="${key}" data-id="${i.id}" aria-label="Delete “${esc(i.title)}”">×</button>
-    </div>`;
+      <span class="lblwrap"><span class="label">${esc(i.title)}</span>${meta.length ? `<span class="meta">${meta.join('')}</span>` : ''}</span>
+      ${st ? '' : `<button class="sched-btn" data-action="schedOpen" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Schedule “${esc(i.title)}” for this week or a month" aria-expanded="${open}">${CAL_ICON}</button>`}
+      ${where === 'list' ? `<button class="xbtn" data-action="listDelete" data-list="${key}" data-id="${i.id}" aria-label="Delete “${esc(i.title)}”">×</button>` : ''}
+    </div>${open ? schedPicker(key, i, where) : ''}`;
 }
 function tdAddForm(key, folder, placeholder){
   return `<form data-form="listAdd" data-list="${key}" data-folder="${folder || ''}" class="row" style="margin:8px 0 10px">
@@ -1036,6 +1072,7 @@ function tdFolderHtml(key, f){
   return h + '</div>';
 }
 function renderTodoTree(key){
+  renderFocus();
   const cfg = LISTS[key], U = tdUi(key);
   const el = document.getElementById(key), aside = document.getElementById(key + '-aside');
   const items = listItems(key);
@@ -1068,6 +1105,74 @@ function renderTodoTree(key){
   el.innerHTML = html;
 }
 
+/* ---------- Scheduling: put a to-do on this week (Mon–Sun) or a month (this one + next 5) ---------- */
+const CAL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+const curMonth = () => todayKey().slice(0, 7);
+function addMonthsKey(m, n){ const [y, mo] = m.split('-').map(Number), d = new Date(y, mo - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
+function monthName(m, style){
+  const [y, mo] = m.split('-').map(Number), d = new Date(y, mo - 1, 1);
+  if (style === 'long') return d.toLocaleDateString([], { month: 'long', year: 'numeric' });
+  const short = d.toLocaleDateString([], { month: 'short' });
+  return y === new Date().getFullYear() ? short : `${short} ’${String(y).slice(2)}`;
+}
+const monthsWindow = () => [0, 1, 2, 3, 4, 5].map(n => addMonthsKey(curMonth(), n));
+// Status of a to-do's schedule right now: this week, this month, a later month, or overdue.
+function schedStatus(i){
+  const s = i.sched; if (!s || !s.key) return null;
+  if (s.kind === 'week') {
+    const cw = weekOf(todayKey());
+    if (s.key < cw) return { over: true, kind: 'week', label: `Overdue: wk of ${weekRange(s.key).split(/[–-]/)[0].trim()}`, long: `the week of ${weekRange(s.key)}, now overdue` };
+    if (s.key === cw) return { now: true, kind: 'week', label: 'This week', long: `this week (${weekRange(s.key)})` };
+    return { kind: 'week', label: `Wk of ${weekRange(s.key).split(/[–-]/)[0].trim()}`, long: `the week of ${weekRange(s.key)}` };
+  }
+  const cm = curMonth();
+  if (s.key < cm) return { over: true, kind: 'month', label: `Overdue: ${monthName(s.key)}`, long: `${monthName(s.key, 'long')}, now overdue` };
+  if (s.key === cm) return { now: true, kind: 'month', label: monthName(s.key), long: `${monthName(s.key, 'long')} (this month)` };
+  return { kind: 'month', label: monthName(s.key), long: monthName(s.key, 'long') };
+}
+function schedPicker(key, i, where){
+  const s = i.sched || {}, cw = weekOf(todayKey());
+  const chip = (kind, k, label) => `<button class="chip" data-action="schedSet" data-list="${key}" data-id="${i.id}" data-kind="${kind}" data-key="${k}"
+      aria-pressed="${s.kind === kind && s.key === k}">${label}</button>`;
+  return `<div class="sched-pick" role="group" aria-label="Schedule “${esc(i.title)}”">
+      ${chip('week', cw, `This week (${weekRange(cw)})`)}
+      ${monthsWindow().map(m => chip('month', m, monthName(m))).join('')}
+      ${i.sched ? `<button class="chip" data-action="schedSet" data-list="${key}" data-id="${i.id}" data-kind="" data-key="">Unschedule</button>` : ''}
+      <button class="linkbtn" data-action="schedClose">Close</button>
+    </div>`;
+}
+function scheduledItems(){
+  const out = [];
+  TREES.forEach(key => listItems(key).forEach(i => { if (!i.done && i.sched && i.sched.key) out.push({ key, i, st: schedStatus(i) }); }));
+  return out;
+}
+function renderFocus(){
+  const el = document.getElementById('focus'); if (!el) return;
+  const aside = document.getElementById('focus-aside');
+  const all = scheduledItems(), cw = weekOf(todayKey()), cm = curMonth();
+  const byTitle = (a, b) => a.i.title.localeCompare(b.i.title);
+  const over = all.filter(x => x.st.over).sort(byTitle);
+  const week = all.filter(x => x.st.kind === 'week' && x.st.now).sort(byTitle);
+  const month = all.filter(x => x.st.kind === 'month' && x.st.now).sort(byTitle);
+  const later = all.filter(x => !x.st.over && !x.st.now);
+  aside.textContent = over.length ? `${over.length} overdue` : '';
+  aside.style.color = over.length ? 'var(--bad)' : '';
+  const rows = list => list.map(x => tdItemHtml(x.key, x.i, 'focus')).join('');
+  const group = (cls, title, right, list, empty) => `<div class="fgroup${cls}"><h3><span>${title}</span><span>${right}</span></h3>
+      ${list.length ? `<div>${rows(list)}</div>` : `<p class="note" style="margin:4px 0 0">${empty}</p>`}</div>`;
+  let html = '';
+  if (over.length) html += group(' over', 'Overdue', '', over, '');
+  html += group('', 'This week', weekRange(cw), week, 'Nothing set for this week. Tap the calendar next to any to-do.');
+  html += group('', monthName(cm, 'long').replace(/ \d{4}$/, ''), 'This month', month, 'Nothing set as a focus for this month.');
+  const ahead = monthsWindow().slice(1).map(m => {
+    const its = later.filter(x => x.i.sched.kind === 'month' && x.i.sched.key === m).sort(byTitle);
+    return `<div class="m">${monthName(m)}${its.length ? `<small>${its.length} item${its.length === 1 ? '' : 's'}</small>` : ''}</div>
+      <div class="items">${its.length ? its.map(x => esc(x.i.title)).join('<br>') : '<span class="none">Nothing yet</span>'}</div>`;
+  }).join('');
+  html += `<div class="fgroup"><h3><span>Months ahead</span><span>${monthName(addMonthsKey(cm, 1))} – ${monthName(addMonthsKey(cm, 5))}</span></h3><div class="ahead">${ahead}</div></div>`;
+  el.innerHTML = html;
+}
+
 /* ---------- Workout Tracker ----------
    Weeks run Monday to Sunday and are stored by their Monday's date. A new week's
    checklist (3 runs, 1 strength) appears at midnight Sunday night; earlier weeks stay as the archive. */
@@ -1097,9 +1202,18 @@ const PLAN_WEEKS = [
 ];
 const PLAN_AFTER = { sets:[{ reps:1, run:12, walk:1 }, { reps:1, run:12, walk:0 }], text:'12 run / 1 walk / 12 run' };
 const PLAN_WARMUP = 5, PLAN_COOLDOWN = 3;
+// Plan weeks you've set by hand (week's Monday -> plan week). Weeks after an override count up from it.
+const PLAN_OVERRIDE_DEFAULTS = { '2026-11-30': 3 };   // week 3 missed, so it repeats
+function planOverrides(){ return Object.assign({}, PLAN_OVERRIDE_DEFAULTS, (wkStore().planWeeks || {})); }
 function planWeekNum(wk){
-  const n = Math.floor(Math.round((parseKey(wk) - parseKey(PLAN_START)) / 864e5) / 7) + 1;
-  return n >= 1 ? n : null;
+  if (wk < PLAN_START) return null;
+  const ov = planOverrides();
+  let k = PLAN_START, n = ov[PLAN_START] || 1;
+  for (let guard = 0; k < wk && guard < 600; guard++) {
+    k = keyOf(addDays(parseKey(k), 7));
+    n = ov[k] != null ? ov[k] : n + 1;
+  }
+  return Math.max(1, n);
 }
 function planFor(wk){
   const n = planWeekNum(wk);
@@ -1257,6 +1371,11 @@ function renderWorkouts(){
   const past = Object.keys(W).filter(k => k < cur).sort().reverse();
   let html = `${plan ? `<div class="wk-plan">
       <b>${plan.after ? 'Plan complete' : `Week ${plan.n} of 8`}: ${esc(plan.text)}</b>
+      <label class="row small" style="gap:8px;margin:2px 0 6px;color:var(--muted)">Plan week
+        <select class="field" name="planWeek" data-week="${cur}" style="padding:4px 8px;font-size:14px">
+          ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}"${Math.min(plan.n, 9) === n ? ' selected' : ''}>${n === 9 ? 'Done (after week 8)' : `Week ${n}`}</option>`).join('')}
+        </select>
+        ${(wkStore().planWeeks || {})[cur] != null || PLAN_OVERRIDE_DEFAULTS[cur] != null ? '<span>set by hand. Later weeks count up from here</span>' : ''}</label>
       <p>${plan.after ? 'Then drop the walk breaks as they stop feeling necessary. ' : `${plan.runMin} min running. `}${PLAN_WARMUP} min brisk-walk warm-up${plan.pogo ? ', then pogo hops (2 × 15s)' : ''}. 2–3 min easy walk to cool down.
       Keep it conversational, in Zone 2. Stop for the day if pain changes how you run.</p></div>` : ''}
     <div class="wk-head"><span>Week of ${weekRange(cur)}</span></div>
@@ -1748,12 +1867,26 @@ const actions = {
     if (!x || !confirm(`Delete “${x.name}”?`)) return;
     state.subs = subs().filter(y => y.id !== id); ui.sub = { adding:false, edit:null }; save(); renderSubs();
   },
+  schedOpen(btn, id){
+    const key = btn.dataset.list, where = btn.dataset.where || 'list';
+    const same = ui.sched && ui.sched.list === key && ui.sched.id === id && ui.sched.where === where;
+    ui.sched = same ? null : { list: key, id, where };
+    renderList(key); renderFocus();
+  },
+  schedClose(){ const k = ui.sched && ui.sched.list; ui.sched = null; if (k) renderList(k); renderFocus(); },
+  schedSet(btn, id){
+    const key = btn.dataset.list, it = listItems(key).find(x => x.id === id); if (!it) return;
+    const kind = btn.dataset.kind, k = btn.dataset.key;
+    if (kind && k) it.sched = { kind, key: k }; else delete it.sched;
+    ui.sched = null; save(); renderList(key); renderFocus();
+  },
   listCheck(btn, id){
     const key = btn.dataset.list, row = btn.closest('.task');
     const commit = () => {
       const it = listItems(key).find(x => x.id === id);
       if (it) { it.done = true; it.doneAt = Date.now(); save(); }
-      renderList(key);
+      if (ui.sched && ui.sched.id === id) ui.sched = null;
+      renderList(key); renderFocus();
     };
     if (reduceMotion()) return commit();
     row.classList.add('gone');
@@ -1953,6 +2086,11 @@ document.addEventListener('submit', e => {
   forms[f.dataset.form](f);
 });
 document.addEventListener('change', e => {
+  if (e.target.name === 'planWeek' && e.target.dataset.week) {
+    const S = wkStore(); if (!S.planWeeks) S.planWeeks = {};
+    S.planWeeks[e.target.dataset.week] = parseInt(e.target.value, 10);
+    save(); renderWorkouts(); return;
+  }
   if (e.target.name === 'hasRebate' && e.target.closest('[data-form=subSave]')) {
     const f = e.target.closest('form'), box = f.querySelector('.rebates');
     box.hidden = !e.target.checked;
