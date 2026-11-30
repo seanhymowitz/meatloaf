@@ -266,6 +266,12 @@ form{margin:0}
 .res.w{color:var(--good);font-weight:700}.res.l{color:var(--bad);font-weight:700}
 
 
+.syncbox{background:var(--surface);border-radius:12px;padding:12px 14px;display:grid;gap:8px;color:var(--ink);font-size:14px}
+.syncbox .st{display:flex;align-items:center;gap:8px;font-weight:600}
+.syncbox .dot{width:9px;height:9px;border-radius:50%;background:var(--line);flex:0 0 9px}
+.syncbox .dot.ok{background:var(--good)} .syncbox .dot.err{background:var(--bad)} .syncbox .dot.busy{background:#f6a01a}
+.syncbox ol{margin:0;padding-left:20px} .syncbox li{margin:4px 0}
+.syncbox a{color:inherit}
 footer{margin-top:28px;font-size:13px;color:var(--muted);display:grid;gap:10px}
 footer a{color:inherit}
 
@@ -374,7 +380,8 @@ footer a{color:inherit}
       <button class="btn sm" data-action="exportLog">Export history (CSV)</button>
       <input type="file" id="import-file" accept="application/json,.json" hidden>
     </div>
-    <p>Your to-dos, log, and upcoming items are saved in this browser on this phone. Back up now and then.</p>
+    <div id="sync" class="syncbox"></div>
+    <p id="storage-note">Your to-dos, log, and upcoming items are saved in this browser on this device. Back up now and then.</p>
     <p>Forecast from Open-Meteo. Schedules from ESPN.</p>
   </footer>
 </main>
@@ -461,7 +468,8 @@ function load(){
 let state = load();
 delete state.reading;
 delete state.workout; delete state.workoutLog;
-function save(){ try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {} }
+function save(){ saveLocalOnly(); syncSoon(); }
+function saveLocalOnly(){ try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {} }
 
 const ui = { editZip:false, editTasks:false, showLog:false, showAllUp:false, showAddUp:false, showCalHelp:false, showDone:{}, wk:{ open:null, showPast:false, pastOpen:{}, addPast:false }, ctr:{ adding:false, edit:null }, sub:{ adding:false, edit:null }, td:{}, sched:null, aheadOpen:{} };
 let weatherError = null, sportsError = null, renderedDay = todayKey();
@@ -2135,6 +2143,227 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('hashchange', () => { if (location.hash.startsWith('#cal=')) { importFromHash(); renderCalendar(); } });
 
+/* ---------- Sync between devices ----------
+   Your data is kept in a secret gist on your GitHub account. Each device reads and writes it,
+   and edits made on two devices are merged (by item) instead of overwriting each other. */
+var SYNC_KEY = 'meatloaf.sync', SYNC_BASE_KEY = 'meatloaf.syncbase', SYNC_FILE = 'meatloaf.json';
+var SYNC_DESC = 'Meatloaf dashboard data (kept in sync by the dashboard page)';
+var LOCAL_ONLY = ['weatherCache', 'sportsCache', 'collapsed', 'coords'];
+var TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Meatloaf%20sync';
+var syncCfg = (function(){ try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch (e) { return {}; } })();
+var sync = { busy:false, again:false, timer:null, status: '', msg:'', setup:false, setupErr:'', connecting:false, renderPending:false };
+function saveSyncCfg(){ try { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); } catch (e) {} }
+function canon(v){
+  if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+const same = (a, b) => canon(a) === canon(b);
+function syncable(st){ const o = JSON.parse(JSON.stringify(st)); LOCAL_ONLY.forEach(k => delete o[k]); return o; }
+function loadBase(){ try { const r = localStorage.getItem(SYNC_BASE_KEY); return r ? JSON.parse(r) : undefined; } catch (e) { return undefined; } }
+function saveBase(d){ try { localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(d)); } catch (e) {} }
+
+// Three-way merge: b = last synced copy, l = this device, r = the other device's latest.
+const isObjV = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const isIdArr = v => Array.isArray(v) && v.length > 0 && v.every(x => isObjV(x) && x.id != null);
+function mergeIds(b, l, r){
+  const bm = new Map((b || []).filter(isObjV).map(x => [x.id, x])), lm = new Map(l.map(x => [x.id, x])), rm = new Map(r.map(x => [x.id, x]));
+  const order = [...l.map(x => x.id), ...r.map(x => x.id).filter(id => !lm.has(id))];
+  const out = [];
+  order.forEach(id => { const v = merge3(bm.get(id), lm.get(id), rm.get(id)); if (v !== undefined) out.push(v); });
+  return out;
+}
+function merge3(b, l, r){
+  if (same(l, r)) return l;
+  if (same(b, l)) return r;
+  if (same(b, r)) return l;
+  if (l === undefined) return r;
+  if (r === undefined) return l;
+  if (Array.isArray(l) && Array.isArray(r)) {
+    if ((isIdArr(l) || !l.length) && (isIdArr(r) || !r.length)) return mergeIds(Array.isArray(b) ? b : [], l, r);
+    if (l.concat(r).every(x => !x || typeof x !== 'object')) {
+      const bs = new Set((Array.isArray(b) ? b : []).map(canon)), ls = new Set(l.map(canon)), rs = new Set(r.map(canon));
+      const out = l.filter(x => !(bs.has(canon(x)) && !rs.has(canon(x))));
+      r.forEach(x => { const c = canon(x); if (!ls.has(c) && !bs.has(c)) out.push(x); });
+      return out;
+    }
+    return l;
+  }
+  if (isObjV(l) && isObjV(r)) {
+    const bo = isObjV(b) ? b : {}, out = {};
+    new Set([...Object.keys(l), ...Object.keys(r)]).forEach(k => { const v = merge3(bo[k], l[k], r[k]); if (v !== undefined) out[k] = v; });
+    return out;
+  }
+  return l;
+}
+
+async function gh(path, opts){
+  opts = opts || {};
+  const headers = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + syncCfg.token };
+  if (opts.body) headers['Content-Type'] = 'application/json';
+  const r = await fetch('https://api.github.com' + path, { method: opts.method || 'GET', body: opts.body, headers, cache: 'no-store' });
+  if (r.status === 401) throw Object.assign(new Error("GitHub didn't accept the sync key. It may have expired. Turn sync off, then set it up again with a new key."), { auth: true });
+  if (r.status === 404) throw Object.assign(new Error('Not found'), { notFound: true });
+  if (r.status === 403 || r.status === 429) throw new Error('GitHub is limiting requests for a moment. It will try again shortly.');
+  if (!r.ok) throw new Error(`GitHub answered with an error (${r.status}). It will try again shortly.`);
+  return r.json();
+}
+async function findGist(){
+  for (let page = 1; page <= 5; page++) {
+    const list = await gh(`/gists?per_page=100&page=${page}`);
+    const g = list.find(x => x.files && x.files[SYNC_FILE]);
+    if (g) return g.id;
+    if (list.length < 100) break;
+  }
+  return null;
+}
+async function readGist(){
+  const g = await gh(`/gists/${syncCfg.gistId}`);
+  const f = g.files && g.files[SYNC_FILE]; if (!f) return null;
+  let text = f.content;
+  if (f.truncated && f.raw_url) text = await (await fetch(f.raw_url, { cache: 'no-store' })).text();
+  const doc = JSON.parse(text);
+  return doc && doc.data ? doc : null;
+}
+async function writeGist(data){
+  const content = JSON.stringify({ app: 'meatloaf', v: 1, savedAt: new Date().toISOString(), data });
+  if (!syncCfg.gistId) {
+    try {
+      const g = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: SYNC_DESC, public: false, files: { [SYNC_FILE]: { content } } }) });
+      syncCfg.gistId = g.id; saveSyncCfg();
+    } catch (e) {
+      if (e.notFound) throw new Error('That key can\'t save to gists. When you create it, make sure the "gist" box is checked.');
+      throw e;
+    }
+  } else await gh(`/gists/${syncCfg.gistId}`, { method: 'PATCH', body: JSON.stringify({ files: { [SYNC_FILE]: { content } } }) });
+}
+function typingNow(){ const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !!a.closest('main'); }
+function renderWhenIdle(){
+  if (typingNow()) { if (!sync.renderPending) { sync.renderPending = true; setTimeout(() => { sync.renderPending = false; renderWhenIdle(); }, 2000); } return; }
+  renderAll();
+}
+// Put the merged copy into this device, keeping anything changed here while the sync was running.
+function applySynced(merged, snapshot){
+  const now = syncable(state);
+  const next = same(now, snapshot) ? merged : merge3(snapshot, now, merged);
+  const keep = {}; LOCAL_ONLY.forEach(k => { if (state[k] !== undefined) keep[k] = state[k]; });
+  state = Object.assign(defaults(), next, keep);
+  saveLocalOnly();
+  renderWhenIdle();
+  return !same(next, merged);
+}
+function syncSoon(ms){
+  if (!syncCfg || !syncCfg.token) return;
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(syncNow, ms == null ? 1500 : ms);
+}
+async function syncNow(){
+  if (!syncCfg.token) return;
+  if (sync.busy) { sync.again = true; return; }
+  sync.busy = true; sync.status = 'busy'; renderSync();
+  try {
+    let remote = null;
+    if (syncCfg.gistId) {
+      try { remote = await readGist(); }
+      catch (e) { if (e.notFound) { syncCfg.gistId = null; saveSyncCfg(); } else throw e; }
+    }
+    const local = syncable(state), base = loadBase();
+    const merged = remote ? merge3(base, local, remote.data) : local;
+    if (!remote || !same(merged, remote.data)) await writeGist(merged);
+    saveBase(merged);
+    if (!same(merged, local) && applySynced(merged, local)) sync.again = true;
+    syncCfg.lastSync = Date.now(); saveSyncCfg();
+    sync.status = 'ok'; sync.msg = '';
+  } catch (e) {
+    sync.status = 'error';
+    sync.msg = e.message && !/fetch|network|load failed|abort/i.test(e.message) ? e.message : "Couldn't reach GitHub. It will try again when you're back online.";
+  } finally {
+    sync.busy = false; renderSync();
+    if (sync.again) { sync.again = false; syncSoon(500); }
+  }
+}
+async function syncConnect(token){
+  syncCfg = { token: token.trim() };
+  sync.connecting = true; sync.setupErr = ''; renderSync();
+  try {
+    await gh('/user');
+    const id = await findGist();
+    if (id) {
+      syncCfg.gistId = id;
+      const remote = await readGist();
+      if (remote) {
+        const when = new Date(remote.savedAt).toLocaleString([], { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
+        if (confirm(`Found your synced Meatloaf data, last saved ${when}.\n\nOK: use it on this device (recommended for a new device). This replaces what's here now.\nCancel: combine it with what's on this device.`)) {
+          saveBase(remote.data);
+          applySynced(remote.data, syncable(state));
+        } else saveBase({});
+      } else saveBase({});
+    } else {
+      try { localStorage.removeItem(SYNC_BASE_KEY); } catch (e) {}
+    }
+    saveSyncCfg();
+    sync.setup = false; sync.connecting = false;
+    await syncNow();
+  } catch (e) {
+    syncCfg = {}; saveSyncCfg();
+    sync.connecting = false;
+    sync.setupErr = e.auth ? "GitHub didn't accept that key. Check that you copied all of it." : (e.message || "Couldn't reach GitHub.");
+    renderSync();
+  }
+}
+function renderSync(){
+  const el = document.getElementById('sync'); if (!el) return;
+  const note = document.getElementById('storage-note');
+  if (note) note.textContent = syncCfg.token
+    ? 'Your data is saved on this device and synced through a secret gist on your GitHub account.'
+    : 'Your to-dos, log, and upcoming items are saved in this browser on this device. Back up now and then.';
+  if (syncCfg.token) {
+    const dot = sync.status === 'error' ? 'err' : sync.status === 'busy' ? 'busy' : syncCfg.lastSync ? 'ok' : '';
+    const when = syncCfg.lastSync ? new Date(syncCfg.lastSync) : null;
+    const label = sync.status === 'busy' ? 'Syncing…'
+      : sync.status === 'error' ? 'Sync problem'
+      : when ? `Synced ${keyOf(when) === todayKey() ? fmtTime(when) : fmtDay(when)}` : 'Sync is on';
+    el.innerHTML = `<div class="st"><span class="dot ${dot}"></span>${label}</div>
+      ${sync.status === 'error' ? `<p class="err" style="margin:0">${esc(sync.msg)}</p>` : ''}
+      <div class="row"><button class="btn sm" data-action="syncRun"${sync.busy ? ' disabled' : ''}>Sync now</button>
+        <button class="linkbtn" data-action="syncOff">Turn off on this device</button></div>`;
+    return;
+  }
+  if (!sync.setup) {
+    el.innerHTML = `<div class="st"><span class="dot"></span>Sync is off</div>
+      <p class="muted" style="margin:0">Keep your phone and Mac in sync through your GitHub account.</p>
+      <div><button class="btn sm" data-action="syncSetup">Set up sync</button></div>`;
+    return;
+  }
+  el.innerHTML = `<div class="st"><span class="dot"></span>Set up sync</div>
+    <ol>
+      <li>Set it up on your phone first, since it has your data. Then do the same on your Mac.</li>
+      <li><a href="${TOKEN_URL}" target="_blank" rel="noopener">Open GitHub's new key page</a> and sign in if asked. Only the <b>gist</b> box should be checked.</li>
+      <li>Set <b>Expiration</b> to "No expiration" (or a date far off), then tap <b>Generate token</b> at the bottom.</li>
+      <li>Copy the key (it starts with <b>ghp_</b>) and paste it below.</li>
+    </ol>
+    <form data-form="syncConnect" class="row">
+      <input class="field" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…" required style="flex:1;min-width:0" aria-label="GitHub key">
+      <button class="btn solid sm" type="submit"${sync.connecting ? ' disabled' : ''}>${sync.connecting ? 'Connecting…' : 'Connect'}</button>
+    </form>
+    ${sync.setupErr ? `<p class="err" style="margin:0">${esc(sync.setupErr)}</p>` : ''}
+    <p class="muted" style="margin:0">The key is stored only in this browser. It can only read and write gists, nothing else in your GitHub account. Your data goes in a secret gist: it isn't listed anywhere, but anyone with its exact address could read it.</p>
+    <div><button class="linkbtn" data-action="syncCancel">Cancel</button></div>`;
+}
+Object.assign(actions, {
+  syncSetup(){ sync.setup = true; sync.setupErr = ''; renderSync(); const i = document.querySelector('#sync input'); if (i) i.focus(); },
+  syncCancel(){ sync.setup = false; sync.setupErr = ''; renderSync(); },
+  syncRun(){ syncNow(); },
+  syncOff(){
+    if (!confirm('Turn off sync on this device? Your data stays here and in your GitHub gist. Your other device keeps syncing.')) return;
+    syncCfg = {}; saveSyncCfg(); try { localStorage.removeItem(SYNC_BASE_KEY); } catch (e) {}
+    clearTimeout(sync.timer); sync.status = ''; renderSync();
+  }
+});
+forms.syncConnect = form => { const t = form.elements['token'].value.trim(); if (t) syncConnect(t); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncSoon(200); });
+setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 120000);
+
 /* ---------- Start ---------- */
 seedWorkouts();
 importFromHash();
@@ -2142,6 +2371,8 @@ setupCollapse();
 renderAll();
 loadWeather(false);
 loadGames(false);
+renderSync();
+syncSoon(300);
 })();
 </script>
 </body>
