@@ -152,6 +152,20 @@ main{max-width:600px;margin:0 auto;padding:4px 16px 48px}
 .ahead .m small{display:block;font-weight:400;color:var(--muted);font-size:12px}
 .ahead .items{font-size:14px}
 .ahead .items .none{color:var(--muted)}
+/* Editable item names, Watch tags */
+.label.ed{background:none;border:0;padding:0;margin:0;color:inherit;font-family:inherit;font-weight:inherit;text-align:left;cursor:pointer;line-height:1.35}
+.label.ed:hover{text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.chip-s.tag{cursor:default;border-style:dashed}
+.chip-s.kind{cursor:default}
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:999px;overflow:hidden;flex:0 0 auto}
+.seg label{position:relative;cursor:pointer;display:block}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{display:block;padding:7px 14px;font-size:14px;font-weight:600;color:var(--muted)}
+.seg input:checked + span{background:var(--ink);color:var(--paper)}
+.seg input:focus-visible + span{outline:3px solid var(--focus);outline-offset:-3px}
+.wfilter{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 6px}
+.wfilter .chip[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.wfilter select{padding:5px 10px;font-size:14px;border-radius:999px}
 .list-done{margin-top:10px;background:var(--surface);border-radius:12px;padding:6px 14px}
 .list-done .row{justify-content:space-between;padding:8px 0;border-top:1px solid var(--rule);font-size:15px}
 .list-done .row:first-child{border-top:0}
@@ -174,7 +188,7 @@ p{margin:0 0 8px}
 .chip span{font-weight:400;color:var(--muted)}
 .field{padding:9px 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--surface);min-width:0;font-size:16px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.stack{display:grid;gap:8px}
+.stack{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
 form{margin:0}
 
 /* Weather */
@@ -471,7 +485,7 @@ delete state.workout; delete state.workoutLog;
 function save(){ saveLocalOnly(); syncSoon(); }
 function saveLocalOnly(){ try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {} }
 
-const ui = { editZip:false, editTasks:false, showLog:false, showAllUp:false, showAddUp:false, showCalHelp:false, showDone:{}, wk:{ open:null, showPast:false, pastOpen:{}, addPast:false }, ctr:{ adding:false, edit:null }, sub:{ adding:false, edit:null }, td:{}, sched:null, aheadOpen:{} };
+const ui = { editZip:false, editTasks:false, showLog:false, showAllUp:false, showAddUp:false, showCalHelp:false, showDone:{}, wk:{ open:null, showPast:false, pastOpen:{}, addPast:false }, ctr:{ adding:false, edit:null }, sub:{ adding:false, edit:null }, td:{}, sched:null, edit:null, watchKind:'tv', wf:{ kind:'', service:'' }, aheadOpen:{} };
 let weatherError = null, sportsError = null, renderedDay = todayKey();
 
 /* ---------- Calendar import from the iOS Shortcut ---------- */
@@ -961,6 +975,41 @@ function buildCsv(){
   return rows.map(r => r.map(c => /[",\n]/.test(c) ? `"${String(c).replace(/"/g, '""')}"` : c).join(',')).join('\n');
 }
 
+/* ---------- Editing an item in place (name, category, Watch type/service). Nothing else changes. ---------- */
+const SERVICES = ['Netflix', 'Max', 'Hulu', 'Disney+', 'Prime Video', 'Apple TV+', 'Peacock', 'Paramount+', 'YouTube', 'In theaters'];
+const kindName = k => k === 'movie' ? 'Movie' : k === 'tv' ? 'TV' : '';
+function kindSeg(name, val){
+  return `<div class="seg" role="radiogroup" aria-label="TV or movie">
+      <label><input type="radio" name="${name}" value="tv"${val === 'tv' ? ' checked' : ''}><span>TV</span></label>
+      <label><input type="radio" name="${name}" value="movie"${val === 'movie' ? ' checked' : ''}><span>Movie</span></label>
+    </div>`;
+}
+function serviceList(){
+  const used = listItems('watch').map(i => i.service).filter(Boolean);
+  return `<datalist id="svc-list">${[...new Set([...SERVICES, ...used])].map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist>`;
+}
+const isEditing = (key, id, where) => ui.edit && ui.edit.list === key && ui.edit.id === id && ui.edit.where === where;
+function itemEditForm(key, i, where){
+  const tree = TREES.includes(key);
+  const folders = tree ? tdFolders(key).map(f => ({ id: f.id, path: tdPath(key, f.id) })).sort((a, b) => a.path.localeCompare(b.path)) : [];
+  return `<form data-form="itemSave" data-list="${key}" data-id="${i.id}" data-where="${where}" class="addform" style="margin:6px 0 12px">
+      <label class="lbl wide">Name<input class="field" name="title" value="${esc(i.title)}" required maxlength="140"></label>
+      ${tree && folders.length ? `<label class="lbl wide">Category<select class="field" name="folder">
+          <option value="">No category</option>
+          ${folders.map(f => `<option value="${f.id}"${f.id === (i.folder || '') ? ' selected' : ''}>${esc(f.path)}</option>`).join('')}
+        </select></label>` : ''}
+      ${key === 'watch' ? `<div class="lbl">Type ${kindSeg('kind', i.kind)}</div>
+        <label class="lbl">Service<input class="field" name="service" list="svc-list" value="${esc(i.service || '')}" maxlength="40" placeholder="Like Netflix" autocapitalize="words"></label>` : ''}
+      <div class="row wide">
+        <button class="btn solid sm" type="submit">Save</button>
+        <button class="linkbtn" type="button" data-action="itemEditCancel" data-list="${key}">Cancel</button>
+      </div>
+    </form>`;
+}
+function editableLabel(key, i, where){
+  return `<button class="label ed" data-action="itemEdit" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Edit “${esc(i.title)}”">${esc(i.title)}</button>`;
+}
+
 /* ---------- Standalone lists (To Do, Watch). To Do keeps its original storage key, 'friday'. ---------- */
 const LISTS = {
   friday: { placeholder: 'Add a to-do', doneWord: 'Done', empty: 'Nothing on your to-do list.', folderHint: 'Category name, like Home or Errands' },
@@ -979,23 +1028,45 @@ function renderList(key){
   const open = items.filter(i => !i.done);
   const done = items.filter(i => i.done).sort((a,b) => (b.doneAt || 0) - (a.doneAt || 0));
   aside.textContent = open.length ? `${open.length} to go` : '';
-  const openHtml = open.map(i => `<div class="task">
+  const W = key === 'watch', wf = ui.wf;
+  const tagged = W && open.some(i => i.kind || i.service);
+  const services = W ? [...new Set(open.map(i => i.service).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : [];
+  if (wf.service && !services.includes(wf.service)) wf.service = '';
+  const shown = W ? open.filter(i => (!wf.kind || i.kind === wf.kind) && (!wf.service || i.service === wf.service)) : open;
+  const openHtml = shown.map(i => isEditing(key, i.id, 'list') ? itemEditForm(key, i, 'list') : `<div class="task">
       <button class="box" data-action="listCheck" data-list="${key}" data-id="${i.id}" aria-label="Mark “${esc(i.title)}” ${cfg.doneWord.toLowerCase()}"></button>
-      <span class="label">${esc(i.title)}</span>
+      <span class="lblwrap">${editableLabel(key, i, 'list')}${W && (i.kind || i.service) ? `<span class="meta">
+        ${i.kind ? `<span class="chip-s kind">${kindName(i.kind)}</span>` : ''}${i.service ? `<span class="chip-s tag">${esc(i.service)}</span>` : ''}</span>` : ''}</span>
       <button class="xbtn" data-action="listDelete" data-list="${key}" data-id="${i.id}" aria-label="Delete “${esc(i.title)}”">×</button>
     </div>`).join('');
+  const filters = tagged ? `<div class="wfilter" role="group" aria-label="Filter the watch list">
+      ${[['', 'All'], ['tv', 'TV'], ['movie', 'Movies']].map(([v, l]) => `<button class="chip" data-action="watchKind" data-kind="${v}" aria-pressed="${wf.kind === v}">${l}</button>`).join('')}
+      ${services.length ? `<select class="field" name="wfService" aria-label="Filter by service">
+          <option value="">All services</option>${services.map(x => `<option${x === wf.service ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>` : ''}
+    </div>` : '';
   const showDone = ui.showDone[key];
-  el.innerHTML = `${openHtml || `<p class="muted">${cfg.empty}</p>`}
-    <form data-form="listAdd" data-list="${key}" class="row" style="margin-top:12px">
+  const addForm = W ? `<form data-form="listAdd" data-list="${key}" class="stack" style="margin-top:12px">
+      <div class="row" style="flex-wrap:nowrap">
+        <input class="field" name="title" placeholder="${cfg.placeholder}" required maxlength="140" style="flex:1;min-width:0" aria-label="${cfg.placeholder}">
+        <button class="btn solid sm" type="submit">Add</button>
+      </div>
+      <div class="row" style="flex-wrap:nowrap">
+        ${kindSeg('kind', ui.watchKind)}
+        <input class="field" name="service" list="svc-list" placeholder="Service (optional)" maxlength="40" autocapitalize="words" style="flex:1;min-width:0" aria-label="Streaming service">
+      </div>
+    </form>${serviceList()}` : `<form data-form="listAdd" data-list="${key}" class="row" style="margin-top:12px">
       <input class="field" name="title" placeholder="${cfg.placeholder}" required maxlength="140" style="flex:1" aria-label="${cfg.placeholder}">
       <button class="btn solid sm" type="submit">Add</button>
-    </form>
+    </form>`;
+  const emptyMsg = open.length ? `<p class="muted">Nothing matches that filter.</p>` : `<p class="muted">${cfg.empty}</p>`;
+  el.innerHTML = `${filters}${openHtml || emptyMsg}
+    ${addForm}
     ${done.length ? `<div class="row" style="margin-top:10px">
         <button class="linkbtn" data-action="listToggleDone" data-list="${key}">${showDone ? 'Hide' : 'Show'} ${cfg.doneWord.toLowerCase()} (${done.length})</button>
         ${showDone ? `<button class="linkbtn" data-action="listClearDone" data-list="${key}">Clear all</button>` : ''}
       </div>
       ${showDone ? `<div class="list-done">${done.map(i => `<div class="row">
-          <span class="t">${esc(i.title)}</span>
+          <span><span class="t">${esc(i.title)}</span>${W && (i.kind || i.service) ? ` <span class="small muted">${[kindName(i.kind), i.service].filter(Boolean).map(esc).join(' · ')}</span>` : ''}</span>
           <span class="row" style="padding:0;border:0;gap:12px">
             <button class="linkbtn" data-action="listUndo" data-list="${key}" data-id="${i.id}">Undo</button>
             <button class="linkbtn" data-action="listDelete" data-list="${key}" data-id="${i.id}">Delete</button>
@@ -1025,10 +1096,11 @@ function tdItemHtml(key, i, where){
   const st = schedStatus(i), meta = [];
   if (st) meta.push(`<button class="chip-s${st.over ? ' over' : st.now ? ' now' : ''}" data-action="schedOpen" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Scheduled: ${esc(st.long)}. Change">${esc(st.label)}</button>`);
   if (where === 'focus') meta.push(`<span>${key === 'work' ? 'Work' : 'To Do'}${i.folder ? ` · ${esc(tdPath(key, i.folder))}` : ''}</span>`);
+  if (isEditing(key, i.id, where)) return itemEditForm(key, i, where);
   const open = ui.sched && ui.sched.list === key && ui.sched.id === i.id && ui.sched.where === where;
   return `<div class="task${st && st.over ? ' over' : ''}">
       <button class="box" data-action="listCheck" data-list="${key}" data-id="${i.id}" aria-label="Mark “${esc(i.title)}” done"></button>
-      <span class="lblwrap"><span class="label">${esc(i.title)}</span>${meta.length ? `<span class="meta">${meta.join('')}</span>` : ''}</span>
+      <span class="lblwrap">${editableLabel(key, i, where)}${meta.length ? `<span class="meta">${meta.join('')}</span>` : ''}</span>
       ${st ? '' : `<button class="sched-btn" data-action="schedOpen" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Schedule “${esc(i.title)}” for this week or a month" aria-expanded="${open}">${CAL_ICON}</button>`}
       ${where === 'list' ? `<button class="xbtn" data-action="listDelete" data-list="${key}" data-id="${i.id}" aria-label="Delete “${esc(i.title)}”">×</button>` : ''}
     </div>${open ? schedPicker(key, i, where) : ''}`;
@@ -1875,6 +1947,15 @@ const actions = {
     if (!x || !confirm(`Delete “${x.name}”?`)) return;
     state.subs = subs().filter(y => y.id !== id); ui.sub = { adding:false, edit:null }; save(); renderSubs();
   },
+  itemEdit(btn, id){
+    const key = btn.dataset.list, where = btn.dataset.where || 'list';
+    ui.edit = { list: key, id, where }; ui.sched = null;
+    renderList(key); renderFocus();
+    const f = document.querySelector(`form[data-form=itemSave][data-id="${id}"] input[name=title]`);
+    if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+  },
+  itemEditCancel(btn){ const key = btn.dataset.list; ui.edit = null; renderList(key); renderFocus(); },
+  watchKind(btn){ ui.wf.kind = btn.dataset.kind || ''; renderList('watch'); },
   schedOpen(btn, id){
     const key = btn.dataset.list, where = btn.dataset.where || 'list';
     const same = ui.sched && ui.sched.list === key && ui.sched.id === id && ui.sched.where === where;
@@ -2057,11 +2138,30 @@ const forms = {
     if (x) Object.assign(x, data); else subs().push(Object.assign({ id: uid(), created: todayKey() }, data));
     ui.sub = { adding:false, edit:null }; save(); renderSubs();
   },
+  itemSave(form){
+    const key = form.dataset.list, it = listItems(key).find(x => x.id === form.dataset.id); if (!it) return;
+    const E = form.elements, title = E['title'].value.trim(); if (!title) return;
+    it.title = title;
+    if (E['folder'] && (E['folder'].value || null) !== (it.folder || null)) it.folder = E['folder'].value || null;
+    if (key === 'watch') {
+      const k = form.querySelector('input[name=kind]:checked');
+      if (k) it.kind = k.value; else delete it.kind;
+      const svc = E['service'].value.trim();
+      if (svc) it.service = svc; else delete it.service;
+    }
+    ui.edit = null; save(); renderList(key); renderFocus();
+  },
   listAdd(form){
     const key = form.dataset.list, title = form.elements['title'].value.trim();
     if (!title || !LISTS[key]) return;
     const folder = form.dataset.folder || null;
-    listItems(key).push({ id: uid(), title, done: false, created: todayKey(), folder });
+    const item = { id: uid(), title, done: false, created: todayKey(), folder };
+    if (key === 'watch') {
+      const k = form.querySelector('input[name=kind]:checked'), svc = form.elements['service'] ? form.elements['service'].value.trim() : '';
+      if (k) { item.kind = k.value; ui.watchKind = k.value; }
+      if (svc) item.service = svc;
+    }
+    listItems(key).push(item);
     save(); renderList(key);
     const inp = document.querySelector(`#${key} form[data-form=listAdd][data-folder="${folder || ''}"] input[name=title]`)
       || document.querySelector(`#${key} input[name=title]`);
@@ -2094,6 +2194,7 @@ document.addEventListener('submit', e => {
   forms[f.dataset.form](f);
 });
 document.addEventListener('change', e => {
+  if (e.target.name === 'wfService') { ui.wf.service = e.target.value; renderList('watch'); return; }
   if (e.target.name === 'planWeek' && e.target.dataset.week) {
     const S = wkStore(); if (!S.planWeeks) S.planWeeks = {};
     S.planWeeks[e.target.dataset.week] = parseInt(e.target.value, 10);
