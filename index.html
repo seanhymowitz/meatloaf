@@ -163,6 +163,13 @@ main{max-width:600px;margin:0 auto;padding:4px 16px 48px}
 .seg span{display:block;padding:7px 14px;font-size:14px;font-weight:600;color:var(--muted)}
 .seg input:checked + span{background:var(--ink);color:var(--paper)}
 .seg input:focus-visible + span{outline:3px solid var(--focus);outline-offset:-3px}
+.wgroup{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 2px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.wgroup:first-of-type{margin-top:4px}
+.wgroup span:last-child{letter-spacing:0;text-transform:none;font-weight:500}
+.wsub{font-size:14px;color:var(--muted);margin-top:1px}
+.wsub.soon{color:var(--good);font-weight:600}
+.chip-s.out{border-color:var(--good);background:var(--good);color:#fff;cursor:default}
+.coming-fields[hidden]{display:none}
 .wfilter{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 6px}
 .wfilter .chip[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .wfilter select{padding:5px 10px;font-size:14px;border-radius:999px}
@@ -988,6 +995,45 @@ function serviceList(){
   const used = listItems('watch').map(i => i.service).filter(Boolean);
   return `<datalist id="svc-list">${[...new Set([...SERVICES, ...used])].map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist>`;
 }
+// Watch items are either out now, or coming (new season / not released yet) with an optional release date.
+function availSeg(name, val){
+  return `<div class="seg" role="radiogroup" aria-label="Out now or coming">
+      <label><input type="radio" name="${name}" value="out"${val !== 'coming' ? ' checked' : ''}><span>Out now</span></label>
+      <label><input type="radio" name="${name}" value="coming"${val === 'coming' ? ' checked' : ''}><span>Coming</span></label>
+    </div>`;
+}
+function comingFields(i, show){
+  return `<div class="coming-fields stack"${show ? '' : ' hidden'}>
+      <div class="row" style="flex-wrap:nowrap">
+        <input class="field" name="note" value="${esc((i && i.note) || '')}" maxlength="60" placeholder="Like Season 3" style="flex:1;min-width:0" aria-label="What's coming">
+        <input class="field" name="release" type="date" value="${esc((i && i.release) || '')}" style="flex:0 0 auto" aria-label="Release date (optional)">
+      </div>
+      <p class="note" style="margin:0">Leave the date empty if it hasn't been announced. On release day it moves to Ready to watch.</p>
+    </div>`;
+}
+function watchPhase(i){
+  if (!i.coming) return { ready: true };
+  if (i.release && i.release <= todayKey()) {
+    const ago = -daysUntil(i.release);
+    return { ready: true, out: ago <= 21, outLabel: ago === 0 ? 'Out today' : `Out ${fmtDay(parseKey(i.release)).replace(/^\w+, /, '')}` };
+  }
+  return { ready: false };
+}
+function readWatchFields(form, item){
+  const k = form.querySelector('input[name=kind]:checked');
+  if (k) item.kind = k.value; else delete item.kind;
+  const svc = form.elements['service'] ? form.elements['service'].value.trim() : '';
+  if (svc) item.service = svc; else delete item.service;
+  const a = form.querySelector('input[name=avail]:checked');
+  const note = form.elements['note'] ? form.elements['note'].value.trim() : '';
+  if (note) item.note = note; else delete item.note;
+  if (a && a.value === 'coming') {
+    item.coming = true;
+    const r = form.elements['release'] ? form.elements['release'].value : '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(r)) item.release = r; else delete item.release;
+  } else if (!(item.coming && item.release && item.release <= todayKey())) { delete item.coming; delete item.release; }
+  return item;
+}
 const isEditing = (key, id, where) => ui.edit && ui.edit.list === key && ui.edit.id === id && ui.edit.where === where;
 function itemEditForm(key, i, where){
   const tree = TREES.includes(key);
@@ -999,7 +1045,9 @@ function itemEditForm(key, i, where){
           ${folders.map(f => `<option value="${f.id}"${f.id === (i.folder || '') ? ' selected' : ''}>${esc(f.path)}</option>`).join('')}
         </select></label>` : ''}
       ${key === 'watch' ? `<div class="lbl">Type ${kindSeg('kind', i.kind)}</div>
-        <label class="lbl">Service<input class="field" name="service" list="svc-list" value="${esc(i.service || '')}" maxlength="40" placeholder="Like Netflix" autocapitalize="words"></label>` : ''}
+        <label class="lbl">Service<input class="field" name="service" list="svc-list" value="${esc(i.service || '')}" maxlength="40" placeholder="Like Netflix" autocapitalize="words"></label>
+        <div class="lbl wide">Status ${availSeg('avail', watchPhase(i).ready ? 'out' : 'coming')}</div>
+        <div class="wide">${comingFields(i, !watchPhase(i).ready)}</div>` : ''}
       <div class="row wide">
         <button class="btn solid sm" type="submit">Save</button>
         <button class="linkbtn" type="button" data-action="itemEditCancel" data-list="${key}">Cancel</button>
@@ -1033,12 +1081,43 @@ function renderList(key){
   const services = W ? [...new Set(open.map(i => i.service).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : [];
   if (wf.service && !services.includes(wf.service)) wf.service = '';
   const shown = W ? open.filter(i => (!wf.kind || i.kind === wf.kind) && (!wf.service || i.service === wf.service)) : open;
-  const openHtml = shown.map(i => isEditing(key, i.id, 'list') ? itemEditForm(key, i, 'list') : `<div class="task">
+  const rowHtml = i => {
+    if (isEditing(key, i.id, 'list')) return itemEditForm(key, i, 'list');
+    const ph = W ? watchPhase(i) : { ready: true };
+    const chips = W ? [
+      ph.out ? `<span class="chip-s out">${esc(ph.outLabel)}</span>` : '',
+      i.kind ? `<span class="chip-s kind">${kindName(i.kind)}</span>` : '',
+      i.service ? `<span class="chip-s tag">${esc(i.service)}</span>` : ''].join('') : '';
+    let sub = '';
+    if (W && !ph.ready) {
+      const parts = [];
+      if (i.note) parts.push(esc(i.note));
+      let soon = false;
+      if (i.release) {
+        const n = daysUntil(i.release); soon = n <= 7;
+        parts.push(`${fmtLong(i.release)}, ${n === 1 ? 'tomorrow' : `in ${n} days`}`);
+      } else parts.push('Date not announced');
+      sub = `<span class="wsub${soon ? ' soon' : ''}">${parts.join(' · ')}</span>`;
+    } else if (W && i.note) sub = `<span class="wsub">${esc(i.note)}</span>`;
+    return `<div class="task">
       <button class="box" data-action="listCheck" data-list="${key}" data-id="${i.id}" aria-label="Mark “${esc(i.title)}” ${cfg.doneWord.toLowerCase()}"></button>
-      <span class="lblwrap">${editableLabel(key, i, 'list')}${W && (i.kind || i.service) ? `<span class="meta">
-        ${i.kind ? `<span class="chip-s kind">${kindName(i.kind)}</span>` : ''}${i.service ? `<span class="chip-s tag">${esc(i.service)}</span>` : ''}</span>` : ''}</span>
+      <span class="lblwrap">${editableLabel(key, i, 'list')}${sub}${chips ? `<span class="meta">${chips}</span>` : ''}</span>
       <button class="xbtn" data-action="listDelete" data-list="${key}" data-id="${i.id}" aria-label="Delete “${esc(i.title)}”">×</button>
-    </div>`).join('');
+    </div>`;
+  };
+  let openHtml;
+  if (W) {
+    const ready = shown.filter(i => watchPhase(i).ready).sort((a, b) => (watchPhase(b).out ? 1 : 0) - (watchPhase(a).out ? 1 : 0));
+    const coming = shown.filter(i => !watchPhase(i).ready).sort((a, b) =>
+      a.release && b.release ? a.release.localeCompare(b.release) : a.release ? -1 : b.release ? 1 : a.title.localeCompare(b.title));
+    const anyComing = open.some(i => !watchPhase(i).ready);
+    openHtml = anyComing
+      ? `<div class="wgroup"><span>Ready to watch</span><span>${ready.length}</span></div>${ready.map(rowHtml).join('') || '<p class="note" style="margin:4px 0">Nothing here right now.</p>'}
+         <div class="wgroup"><span>Coming soon</span><span>${coming.length}</span></div>${coming.map(rowHtml).join('') || '<p class="note" style="margin:4px 0">Nothing coming that matches.</p>'}`
+      : ready.map(rowHtml).join('');
+    const nc = open.filter(i => !watchPhase(i).ready).length, nr = open.length - nc;
+    aside.textContent = open.length ? [nr ? `${nr} to watch` : '', nc ? `${nc} coming` : ''].filter(Boolean).join(' · ') : '';
+  } else openHtml = shown.map(rowHtml).join('');
   const filters = tagged ? `<div class="wfilter" role="group" aria-label="Filter the watch list">
       ${[['', 'All'], ['tv', 'TV'], ['movie', 'Movies']].map(([v, l]) => `<button class="chip" data-action="watchKind" data-kind="${v}" aria-pressed="${wf.kind === v}">${l}</button>`).join('')}
       ${services.length ? `<select class="field" name="wfService" aria-label="Filter by service">
@@ -1054,6 +1133,8 @@ function renderList(key){
         ${kindSeg('kind', ui.watchKind)}
         <input class="field" name="service" list="svc-list" placeholder="Service (optional)" maxlength="40" autocapitalize="words" style="flex:1;min-width:0" aria-label="Streaming service">
       </div>
+      <div class="row">${availSeg('avail', 'out')}</div>
+      ${comingFields(null, false)}
     </form>${serviceList()}` : `<form data-form="listAdd" data-list="${key}" class="row" style="margin-top:12px">
       <input class="field" name="title" placeholder="${cfg.placeholder}" required maxlength="140" style="flex:1" aria-label="${cfg.placeholder}">
       <button class="btn solid sm" type="submit">Add</button>
@@ -2143,12 +2224,7 @@ const forms = {
     const E = form.elements, title = E['title'].value.trim(); if (!title) return;
     it.title = title;
     if (E['folder'] && (E['folder'].value || null) !== (it.folder || null)) it.folder = E['folder'].value || null;
-    if (key === 'watch') {
-      const k = form.querySelector('input[name=kind]:checked');
-      if (k) it.kind = k.value; else delete it.kind;
-      const svc = E['service'].value.trim();
-      if (svc) it.service = svc; else delete it.service;
-    }
+    if (key === 'watch') readWatchFields(form, it);
     ui.edit = null; save(); renderList(key); renderFocus();
   },
   listAdd(form){
@@ -2156,11 +2232,7 @@ const forms = {
     if (!title || !LISTS[key]) return;
     const folder = form.dataset.folder || null;
     const item = { id: uid(), title, done: false, created: todayKey(), folder };
-    if (key === 'watch') {
-      const k = form.querySelector('input[name=kind]:checked'), svc = form.elements['service'] ? form.elements['service'].value.trim() : '';
-      if (k) { item.kind = k.value; ui.watchKind = k.value; }
-      if (svc) item.service = svc;
-    }
+    if (key === 'watch') { readWatchFields(form, item); if (item.kind) ui.watchKind = item.kind; }
     listItems(key).push(item);
     save(); renderList(key);
     const inp = document.querySelector(`#${key} form[data-form=listAdd][data-folder="${folder || ''}"] input[name=title]`)
@@ -2195,6 +2267,11 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.name === 'wfService') { ui.wf.service = e.target.value; renderList('watch'); return; }
+  if (e.target.name === 'avail') {
+    const box = e.target.closest('form').querySelector('.coming-fields');
+    if (box) { box.hidden = e.target.value !== 'coming'; if (!box.hidden) box.querySelector('input[name=note]').focus(); }
+    return;
+  }
   if (e.target.name === 'planWeek' && e.target.dataset.week) {
     const S = wkStore(); if (!S.planWeeks) S.planWeeks = {};
     S.planWeeks[e.target.dataset.week] = parseInt(e.target.value, 10);
