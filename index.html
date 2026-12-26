@@ -256,6 +256,14 @@ form{margin:0}
 .task.gone .box::after{content:"";width:8px;height:14px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg) translate(-1px,-2px)}
 .task .label{font-size:17px}
 .alldone{font-size:17px;font-weight:650;margin:4px 0}
+.dhead{display:flex;gap:8px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0 0 2px}
+.dhead span{width:30px;text-align:center}
+.dboxes{display:flex;gap:8px;flex:0 0 auto}
+.box.off{border-style:dashed;border-color:var(--line);cursor:default;opacity:.55}
+.box.on{background:var(--good);border-color:var(--good)}
+.box.on::after{content:"";width:8px;height:14px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg) translate(-1px,-2px)}
+.daily-done .task{opacity:.6;padding:8px 0}
+.daily-done .task:first-child{border-top:1px solid var(--rule)}
 .done-list{margin:10px 0 0;font-size:14px;color:var(--muted)}
 .done-list .row{justify-content:space-between;padding:4px 0}
 .edit-task{padding:10px 0;border-top:1px solid var(--rule);display:grid;gap:8px}
@@ -357,22 +365,10 @@ footer a{color:inherit}
       <div id="friday"></div>
     </section>
 
-    <section class="stop" style="--c:#5c4a9e" data-section="work" aria-labelledby="h-work">
-      <span class="bullet" aria-hidden="true" style="font-size:13px;letter-spacing:-.02em">WT</span>
-      <div class="head"><h2 id="h-work">Work To-Do</h2><div class="aside" id="work-aside"></div></div>
-      <div id="work"></div>
-    </section>
-
     <section class="stop" style="--c:#808183" data-section="watch" aria-labelledby="h-watch">
       <span class="bullet" aria-hidden="true">M</span>
       <div class="head"><h2 id="h-watch">Watch</h2><div class="aside" id="watch-aside"></div></div>
       <div id="watch"></div>
-    </section>
-
-    <section class="stop" style="--c:#d4145a" data-section="workouts" aria-labelledby="h-workouts">
-      <span class="bullet" aria-hidden="true">R</span>
-      <div class="head"><h2 id="h-workouts">Workout Tracker</h2><div class="aside" id="workouts-aside"></div></div>
-      <div id="workouts"></div>
     </section>
 
     <section class="stop" style="--c:#00add0" data-section="counter" aria-labelledby="h-counter">
@@ -907,12 +903,17 @@ function rate30(task){
 }
 function renderTodo(){
   const el = $('#todo'), aside = $('#todo-aside');
-  const tk = todayKey(), dow = new Date().getDay();
-  const todays = state.tasks.filter(t => !t.archived && t.days.includes(dow));
-  const doneIds = new Set(state.log[tk] || []);
-  const open = todays.filter(t => !doneIds.has(t.id));
-  const done = todays.filter(t => doneIds.has(t.id));
-  aside.textContent = todays.length ? `${done.length} of ${todays.length} done` : '';
+  const tk = todayKey(), yk = keyOf(addDays(new Date(), -1));
+  // Each day's box: 'done', 'open' (scheduled, not ticked) or 'off' (not scheduled / before the task existed)
+  const dayState = (t, k) => { const st = statusFor(t, k); return st === 'done' ? 'done' : (st === 'pending' || st === 'miss') ? 'open' : 'off'; };
+  const live = state.tasks.filter(t => !t.archived);
+  const rows = live.filter(t => dayState(t, tk) !== 'off' || dayState(t, yk) !== 'off');
+  const open = rows.filter(t => dayState(t, tk) === 'open' || dayState(t, yk) === 'open');
+  const done = rows.filter(t => !open.includes(t));
+  const todays = live.filter(t => dayState(t, tk) !== 'off');
+  const doneToday = todays.filter(t => dayState(t, tk) === 'done').length;
+  const yLeft = live.filter(t => dayState(t, yk) === 'open').length;
+  aside.textContent = todays.length || yLeft ? `${doneToday} of ${todays.length} done${yLeft ? ` · ${yLeft} from yesterday` : ''}` : '';
 
   if (ui.editTasks) {
     el.innerHTML = `${state.tasks.filter(t => !t.archived).map(t => `<div class="edit-task">
@@ -929,13 +930,20 @@ function renderTodo(){
     return;
   }
 
-  const openHtml = open.map(t => `<div class="task" data-task="${t.id}">
-      <button class="box" data-action="check" data-id="${t.id}" aria-label="Mark “${esc(t.title)}” done"></button>
-      <span class="label">${esc(t.title)}</span></div>`).join('');
-  const doneHtml = done.length ? `<div class="done-list">${done.map(t => `<div class="row"><span>✓ ${esc(t.title)}</span>
-      <button class="linkbtn" data-action="undo" data-id="${t.id}">Undo</button></div>`).join('')}</div>` : '';
+  const dayBox = (t, k, word) => {
+    const st = dayState(t, k);
+    if (st === 'off') return `<span class="box off" title="${word}: not scheduled" aria-hidden="true"></span>`;
+    return `<button class="box${st === 'done' ? ' on' : ''}" data-action="dayToggle" data-id="${t.id}" data-day="${k}"
+      aria-label="${st === 'done' ? `“${esc(t.title)}” done ${word.toLowerCase()}. Tap to undo` : `Mark “${esc(t.title)}” done ${word.toLowerCase()}`}"></button>`;
+  };
+  const row = t => `<div class="task" data-task="${t.id}">
+      <span class="dboxes">${dayBox(t, yk, 'Yesterday')}${dayBox(t, tk, 'Today')}</span>
+      <span class="label">${esc(t.title)}</span></div>`;
+  const head = `<div class="dhead" aria-hidden="true"><span>Yest.</span><span>Today</span></div>`;
+  const openHtml = open.length ? head + open.map(row).join('') : '';
+  const doneHtml = done.length ? `<div class="done-list daily-done">${open.length ? '' : head}${done.map(row).join('')}</div>` : '';
 
-  el.innerHTML = `${open.length ? openHtml : `<p class="alldone">${todays.length ? 'All done for today.' : 'Nothing scheduled today.'}</p>`}
+  el.innerHTML = `${open.length ? openHtml : `<p class="alldone">${rows.length ? 'All done. Nice.' : 'Nothing scheduled today.'}</p>`}
     ${doneHtml}
     <div class="row" style="margin-top:12px">
       <button class="btn sm" data-action="toggleLog">${ui.showLog ? 'Hide log' : 'Show log'}</button>
@@ -1155,7 +1163,7 @@ function renderList(key){
 }
 
 /* ---------- To Do trees (categories inside categories). Used by To Do ('friday') and Work To-Do ('work'). ---------- */
-const TREES = ['friday', 'work'];
+const TREES = ['friday'];   // Work To-Do ('work') was removed; its saved items are kept
 const tdUi = key => ui.td[key] || (ui.td[key] = { menu:null, newIn:undefined, addIn:null, renameId:null });
 function tdFolders(key){
   if (!state.listFolders) state.listFolders = {};
@@ -1176,7 +1184,7 @@ function tdItemHtml(key, i, where){
   where = where || 'list';
   const st = schedStatus(i), meta = [];
   if (st) meta.push(`<button class="chip-s${st.over ? ' over' : st.now ? ' now' : ''}" data-action="schedOpen" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Scheduled: ${esc(st.long)}. Change">${esc(st.label)}</button>`);
-  if (where === 'focus') meta.push(`<span>${key === 'work' ? 'Work' : 'To Do'}${i.folder ? ` · ${esc(tdPath(key, i.folder))}` : ''}</span>`);
+  if (where === 'focus' && i.folder) meta.push(`<span>${esc(tdPath(key, i.folder))}</span>`);
   if (isEditing(key, i.id, where)) return itemEditForm(key, i, where);
   const open = ui.sched && ui.sched.list === key && ui.sched.id === i.id && ui.sched.where === where;
   return `<div class="task${st && st.over ? ' over' : ''}">
@@ -1268,6 +1276,12 @@ function renderTodoTree(key){
 
 /* ---------- Scheduling: put a to-do on this week (Mon–Sun) or a month (this one + next 5) ---------- */
 const CAL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+// Weeks run Monday to Sunday and are named by their Monday's date.
+function weekOf(k){ const d = parseKey(k); return keyOf(addDays(d, -((d.getDay() + 6) % 7))); }
+function weekRange(wk){
+  const a = parseKey(wk), b = addDays(a, 6), f = d => d.toLocaleDateString([], { month:'short', day:'numeric' });
+  return a.getMonth() === b.getMonth() ? `${f(a)}–${b.getDate()}` : `${f(a)} – ${f(b)}`;
+}
 const curMonth = () => todayKey().slice(0, 7);
 function addMonthsKey(m, n){ const [y, mo] = m.split('-').map(Number), d = new Date(y, mo - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
 function monthName(m, style){
@@ -1332,270 +1346,6 @@ function renderFocus(){
   }).join('');
   html += `<div class="fgroup"><h3><span>Months ahead</span><span>${monthName(addMonthsKey(cm, 1))} – ${monthName(addMonthsKey(cm, 5))}</span></h3><div class="ahead">${ahead}</div></div>`;
   el.innerHTML = html;
-}
-
-/* ---------- Workout Tracker ----------
-   Weeks run Monday to Sunday and are stored by their Monday's date. A new week's
-   checklist (3 runs, 1 strength) appears at midnight Sunday night; earlier weeks stay as the archive. */
-const PAST_WORKOUTS = [
-  // Workouts done before the tracker existed. Each loads once.
-  { date:'2026-11-09', type:'run', warmup:5, sets:[{ reps:7, run:1, walk:1 }], cooldown:5 },
-  { date:'2026-11-11', type:'run', warmup:5, sets:[{ reps:7, run:1, walk:1 }], cooldown:5 },
-  { date:'2026-11-13', type:'run', warmup:5, sets:[{ reps:7, run:1.5, walk:1 }], cooldown:5 },
-  { date:'2026-11-15', type:'strength' },
-  { date:'2026-11-17', type:'run', warmup:5, sets:[{ reps:6, run:2, walk:1 }], cooldown:5 },
-  { date:'2026-11-19', type:'strength' },
-  { date:'2026-11-21', type:'run', warmup:5, sets:[{ reps:6, run:2, walk:1 }], cooldown:5 },
-];
-/* Return-to-running plan. Week 1 began Mon Nov 9; the plan week moves up automatically each Monday. */
-const PLAN_START = '2026-11-09';
-const CALF_FROM = '2026-11-23';   // calf & shin raises are tracked from this week on
-const PLAN_WEEKS = [
-  null,
-  { sets:[{ reps:7, run:1, walk:2 }] },
-  { sets:[{ reps:6, run:2, walk:1.5 }] },
-  { sets:[{ reps:5, run:3, walk:1.5 }] },
-  { sets:[{ reps:4, run:4, walk:1 }] },
-  { sets:[{ reps:4, run:5, walk:1 }] },
-  { sets:[{ reps:3, run:7, walk:1 }] },
-  { sets:[{ reps:3, run:8, walk:1 }] },
-  { sets:[{ reps:2, run:10, walk:1 }, { reps:1, run:5, walk:0 }], text:'10 run / 1 walk / 10 run / 1 walk / 5 run' },
-];
-const PLAN_AFTER = { sets:[{ reps:1, run:12, walk:1 }, { reps:1, run:12, walk:0 }], text:'12 run / 1 walk / 12 run' };
-const PLAN_WARMUP = 5, PLAN_COOLDOWN = 3;
-// Plan weeks you've set by hand (week's Monday -> plan week). Weeks after an override count up from it.
-const PLAN_OVERRIDE_DEFAULTS = { '2026-11-30': 3 };   // week 3 missed, so it repeats
-function planOverrides(){ return Object.assign({}, PLAN_OVERRIDE_DEFAULTS, (wkStore().planWeeks || {})); }
-function planWeekNum(wk){
-  if (wk < PLAN_START) return null;
-  const ov = planOverrides();
-  let k = PLAN_START, n = ov[PLAN_START] || 1;
-  for (let guard = 0; k < wk && guard < 600; guard++) {
-    k = keyOf(addDays(parseKey(k), 7));
-    n = ov[k] != null ? ov[k] : n + 1;
-  }
-  return Math.max(1, n);
-}
-function planFor(wk){
-  const n = planWeekNum(wk);
-  if (!n) return null;
-  const p = n <= 8 ? PLAN_WEEKS[n] : PLAN_AFTER;
-  const runMin = p.sets.reduce((t, x) => t + x.reps * x.run, 0);
-  return { n, after: n > 8, sets: p.sets, text: p.text || setsText({ sets: p.sets }), runMin, pogo: n >= 3 };
-}
-const CALF_TEXT = '2 × 15 bent-knee calf raises, 2 × 15 tibialis raises';
-function weekTemplate(wk){
-  const t = ['run', 'run', 'run', 'strength'];
-  if (wk >= CALF_FROM) t.push('calf', 'calf');
-  return t;
-}
-const wkLabel = t => t === 'run' ? 'Running' : t === 'calf' ? 'Calf & shin raises' : 'Strength';
-const isWorkout = i => i.type !== 'calf' && !i.extra;
-function wkStore(){
-  if (!state.workouts || typeof state.workouts !== 'object') state.workouts = {};
-  if (!state.workouts.weeks) state.workouts.weeks = {};
-  if (!state.workouts.seeded) state.workouts.seeded = [];
-  return state.workouts;
-}
-function weekOf(k){ const d = parseKey(k); return keyOf(addDays(d, -((d.getDay() + 6) % 7))); }
-function weekRange(wk){
-  const a = parseKey(wk), b = addDays(a, 6), f = d => d.toLocaleDateString([], { month:'short', day:'numeric' });
-  return a.getMonth() === b.getMonth() ? `${f(a)}–${b.getDate()}` : `${f(a)} – ${f(b)}`;
-}
-function ensureWeek(wk){
-  const W = wkStore().weeks;
-  if (!W[wk]) W[wk] = weekTemplate(wk).map(type => ({ id: uid(), type, done: false }));
-  return W[wk];
-}
-// Every week from the first one tracked through this week gets a checklist, so skipped weeks show as missed.
-function ensureWeeksThrough(current){
-  const keys = Object.keys(wkStore().weeks).sort();
-  let k = keys.length && keys[0] < current ? keys[0] : current;
-  for (let guard = 0; k <= current && guard < 600; guard++) { ensureWeek(k); k = keyOf(addDays(parseKey(k), 7)); }
-}
-function parseMin(v){
-  v = String(v || '').trim().toLowerCase();
-  if (!v) return 0;
-  let m;
-  if ((m = v.match(/^(\d+):([0-5]?\d)$/))) return +m[1] + +m[2] / 60;
-  if ((m = v.match(/^(\d+(?:\.\d+)?)\s*s(ec)?$/))) return +m[1] / 60;
-  if ((m = v.match(/^(\d+(?:\.\d+)?)\s*m?(in)?$/))) return +m[1];
-  return NaN;
-}
-function fmtMin(n){
-  if (!n) return '0m';
-  const tot = Math.round(n * 60), mm = Math.floor(tot / 60), ss = tot % 60;
-  return ss ? (mm ? `${mm}m ${ss}s` : `${ss}s`) : `${mm}m`;
-}
-const minInput = n => !n ? '' : (Math.round(n * 60) % 60 ? `${Math.floor(n)}:${String(Math.round(n * 60) % 60).padStart(2, '0')}` : String(Math.round(n)));
-function runTotals(it){
-  const sets = it.sets || [];
-  const run = sets.reduce((t, s) => t + s.reps * s.run, 0), walk = sets.reduce((t, s) => t + s.reps * s.walk, 0);
-  return { run, walk, total: (it.warmup || 0) + run + walk + (it.cooldown || 0) };
-}
-const setsText = it => (it.sets || []).map(s => `${s.reps}× ${fmtMin(s.run)} run${s.walk ? ` / ${fmtMin(s.walk)} walk` : ''}`).join(' + ');
-function runSummary(it){
-  const parts = [];
-  if (it.warmup) parts.push(`${fmtMin(it.warmup)} warm-up`);
-  if (it.sets && it.sets.length) parts.push(setsText(it));
-  if (it.cooldown) parts.push(`${fmtMin(it.cooldown)} cool-down`);
-  const t = runTotals(it);
-  return parts.join(', ') + (t.total ? `. ${fmtMin(t.total)} total` : '');
-}
-function ivRow(s){
-  return `<div class="iv">
-      <input class="field" name="ivReps" inputmode="numeric" placeholder="6" value="${s ? s.reps : ''}" aria-label="How many times">
-      <span>×</span>
-      <input class="field" name="ivRun" inputmode="decimal" placeholder="3" value="${s ? minInput(s.run) : ''}" aria-label="Run minutes">
-      <span>run</span>
-      <input class="field" name="ivWalk" inputmode="decimal" placeholder="1" value="${s ? minInput(s.walk) : ''}" aria-label="Walk minutes">
-      <span>walk</span>
-      <button type="button" class="xbtn" data-action="wkIvRemove" aria-label="Remove this set">×</button>
-    </div>`;
-}
-function wkDefaultDate(wk){
-  const t = todayKey(), end = keyOf(addDays(parseKey(wk), 6));
-  return t < wk ? wk : t > end ? end : t;
-}
-function runForm(wk, it){
-  const end = keyOf(addDays(parseKey(wk), 6)), plan = planFor(wk);
-  if (!it.done && plan) it = Object.assign({}, it, { warmup: PLAN_WARMUP, cooldown: PLAN_COOLDOWN, sets: plan.sets.map(x => Object.assign({}, x)) });
-  return `<form data-form="wkRun" data-week="${wk}" data-id="${it.id}" class="addform" style="margin:4px 0 10px">
-      <label class="lbl wide">Date
-        <input class="field" name="date" type="date" min="${wk}" max="${end}" value="${esc(it.date || wkDefaultDate(wk))}" required></label>
-      <div class="lbl wide">Warm-up walk
-        <span class="min-in"><input class="field" name="warmup" inputmode="decimal" placeholder="0" value="${esc(minInput(it.warmup))}" aria-label="Warm-up minutes"> min</span></div>
-      <div class="lbl wide">Run/walk intervals <span class="iv-head">(times × minutes running, minutes walking)</span>
-        <div class="iv-rows stack">${(it.sets && it.sets.length ? it.sets : [null]).map(ivRow).join('')}</div>
-        <div class="row"><button type="button" class="linkbtn" data-action="wkIvAdd">Add another interval set</button></div></div>
-      <div class="lbl wide">Cool-down walk
-        <span class="min-in"><input class="field" name="cooldown" inputmode="decimal" placeholder="0" value="${esc(minInput(it.cooldown))}" aria-label="Cool-down minutes"> min</span></div>
-      <p class="wk-total wide"></p>
-      <p class="note wide" style="margin:0">${plan ? `Filled in from week ${plan.n} of your plan. Change anything you did differently. ` : ''}Times are in minutes. Use 1.5 or 1:30 for a minute and a half.${plan && plan.pogo ? ' Pogo hops (2 × 15s) go after the warm-up walk.' : ''}</p>
-      <div class="row wide">
-        <button class="btn solid sm" type="submit">Save run</button>
-        <button class="linkbtn" type="button" data-action="wkCancel">Cancel</button>
-        ${it.done || it.extra ? `<button class="linkbtn" type="button" data-action="wkClear" data-id="${it.id}" data-week="${wk}" style="margin-left:auto">${it.extra ? 'Remove' : 'Mark not done'}</button>` : ''}
-      </div>
-    </form>`;
-}
-function readRunForm(form){
-  const E = form.elements, sets = [];
-  for (const row of form.querySelectorAll('.iv')) {
-    const [r, a, b] = row.querySelectorAll('input');
-    if (!r.value.trim() && !a.value.trim() && !b.value.trim()) continue;
-    const reps = parseInt(r.value, 10), run = parseMin(a.value), walk = parseMin(b.value || '0');
-    if (!(reps >= 1 && reps <= 99)) return { err: r, msg: 'How many times, like 6' };
-    if (!(run > 0)) return { err: a, msg: 'Run minutes, like 3 or 1:30' };
-    if (!(walk >= 0)) return { err: b, msg: 'Walk minutes, like 1 or 0:30' };
-    sets.push({ reps, run, walk });
-  }
-  const warmup = parseMin(E['warmup'].value), cooldown = parseMin(E['cooldown'].value);
-  if (!(warmup >= 0)) return { err: E['warmup'], msg: 'Minutes, like 5' };
-  if (!(cooldown >= 0)) return { err: E['cooldown'], msg: 'Minutes, like 5' };
-  return { date: E['date'].value, warmup, cooldown, sets };
-}
-function updateRunTotal(form){
-  const out = form.querySelector('.wk-total'); if (!out) return;
-  const r = readRunForm(form);
-  if (r.err) { out.textContent = ''; return; }
-  const t = runTotals(r);
-  out.textContent = t.total ? `${fmtMin(t.total)} total: ${fmtMin(t.run)} running, ${fmtMin(t.walk + r.warmup + r.cooldown)} walking` : '';
-}
-function wkItemHtml(wk, it, isPast){
-  if (ui.wk.open === it.id) return `<div class="wk-item" style="display:block"><div class="row" style="gap:14px"><div class="box on" aria-hidden="true" style="opacity:.35"></div><span class="label">${wkLabel(it.type)}${it.extra ? ' (extra)' : ''}</span></div><div class="wk-form">${runForm(wk, it)}</div></div>`;
-  const missed = isPast && !it.done;
-  let sum = '';
-  const plan = planFor(wk);
-  if (it.done) sum = `${fmtDay(parseKey(it.date))}${it.type === 'run' && runSummary(it) ? `. ${runSummary(it)}` : ''}`;
-  else if (missed) sum = 'Missed';
-  else if (it.type === 'run' && plan) sum = `Planned: ${plan.text}`;
-  else if (it.type === 'calf') sum = `${CALF_TEXT}. After your Monday and Saturday runs`;
-  const edit = it.done && it.type === 'run' ? `<button class="linkbtn" data-action="wkEdit" data-id="${it.id}" data-week="${wk}">Edit</button>` : '';
-  return `<div class="wk-item${missed ? ' missed' : ''}">
-      <button class="box${it.done ? ' on' : ''}" data-action="wkTick" data-id="${it.id}" data-week="${wk}"
-        aria-label="${it.done ? `${wkLabel(it.type)} done. Tap to undo` : `Mark ${wkLabel(it.type).toLowerCase()} done`}"></button>
-      <div class="wk-body"><span class="label">${wkLabel(it.type)}${it.extra ? ' (extra)' : ''}</span>
-        ${sum ? `<div class="wk-sum">${esc(sum)}</div>` : ''}${edit}</div>
-    </div>`;
-}
-function renderWorkouts(){
-  const el = $('#workouts'), aside = $('#workouts-aside');
-  const cur = weekOf(todayKey());
-  const before = Object.keys(wkStore().weeks).length;
-  ensureWeeksThrough(cur);
-  if (Object.keys(wkStore().weeks).length !== before) save();
-  const W = wkStore().weeks, items = W[cur];
-  const req = items.filter(isWorkout), done = req.filter(i => i.done).length;
-  aside.textContent = `${done} of ${req.length} done`;
-  const plan = planFor(cur);
-  const past = Object.keys(W).filter(k => k < cur).sort().reverse();
-  let html = `${plan ? `<div class="wk-plan">
-      <b>${plan.after ? 'Plan complete' : `Week ${plan.n} of 8`}: ${esc(plan.text)}</b>
-      <label class="row small" style="gap:8px;margin:2px 0 6px;color:var(--muted)">Plan week
-        <select class="field" name="planWeek" data-week="${cur}" style="padding:4px 8px;font-size:14px">
-          ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}"${Math.min(plan.n, 9) === n ? ' selected' : ''}>${n === 9 ? 'Done (after week 8)' : `Week ${n}`}</option>`).join('')}
-        </select>
-        ${(wkStore().planWeeks || {})[cur] != null || PLAN_OVERRIDE_DEFAULTS[cur] != null ? '<span>set by hand. Later weeks count up from here</span>' : ''}</label>
-      <p>${plan.after ? 'Then drop the walk breaks as they stop feeling necessary. ' : `${plan.runMin} min running. `}${PLAN_WARMUP} min brisk-walk warm-up${plan.pogo ? ', then pogo hops (2 × 15s)' : ''}. 2–3 min easy walk to cool down.
-      Keep it conversational, in Zone 2. Stop for the day if pain changes how you run.</p></div>` : ''}
-    <div class="wk-head"><span>Week of ${weekRange(cur)}</span></div>
-    <div>${items.map(it => wkItemHtml(cur, it, false)).join('')}</div>
-    <div class="row" style="margin-top:10px">
-      <button class="linkbtn" data-action="wkExtra" data-week="${cur}">Add an extra run</button>
-      <button class="linkbtn" data-action="wkTogglePast">${ui.wk.showPast ? 'Hide past weeks' : `Past weeks${past.length ? ` (${past.length})` : ''}`}</button>
-    </div>`;
-  if (ui.wk.showPast) {
-    html += `<div class="wk-past">${past.map(k => {
-      const its = W[k], r = its.filter(isWorkout), d = r.filter(i => i.done).length, x = its.filter(i => i.extra && i.done).length;
-      const pw = planWeekNum(k);
-      const open = !!ui.wk.pastOpen[k];
-      return `<div class="fold-row"><button class="fold-name" data-action="wkPastToggle" data-week="${k}" aria-expanded="${open}">
-          <span class="chev sm${open ? '' : ' shut'}" aria-hidden="true"></span><span class="nm">${weekRange(k)}${pw ? ` <span class="cnt">· wk ${pw}</span>` : ''}</span>
-          <span class="cnt">${d} of ${r.length}${x ? ` + ${x} extra` : ''}</span></button></div>
-        ${open ? `<div class="fold-body" style="margin-bottom:8px">${its.map(it => wkItemHtml(k, it, true)).join('')}
-          <button class="linkbtn" data-action="wkExtra" data-week="${k}">Add an extra run</button></div>` : ''}`;
-    }).join('') || '<p class="note">No past weeks yet.</p>'}
-      ${ui.wk.addPast ? `<form data-form="wkAddWeek" class="row" style="margin:10px 0">
-          <input class="field" type="date" name="date" max="${keyOf(addDays(parseKey(cur), -1))}" required aria-label="Any day in that week">
-          <button class="btn solid sm" type="submit">Add week</button>
-          <button class="linkbtn" type="button" data-action="wkCancel">Cancel</button></form>`
-        : `<div class="row" style="padding:8px 0"><button class="linkbtn" data-action="wkAddPast">Add an earlier week</button></div>`}
-    </div>`;
-  }
-  html += `<button class="btn sm" style="margin-top:12px" data-action="wkExport">Export workouts (CSV)</button>`;
-  el.innerHTML = html;
-  const f = el.querySelector('form[data-form=wkRun]'); if (f) updateRunTotal(f);
-}
-function wkCsv(){
-  const W = wkStore().weeks, cur = weekOf(todayKey());
-  const rows = [['week_start','week_end','plan_week','workout','status','date','planned','warmup_min','intervals','run_min','walk_min','cooldown_min','total_min']];
-  const n = v => v ? String(Math.round(v * 100) / 100) : '0';
-  Object.keys(W).sort().forEach(k => W[k].forEach(it => {
-    const status = it.done ? 'done' : k < cur ? 'missed' : 'not yet', plan = planFor(k);
-    const base = [k, keyOf(addDays(parseKey(k), 6)), plan ? String(plan.n) : '', wkLabel(it.type) + (it.extra ? ' (extra)' : ''), status, it.done ? it.date : '',
-      it.type === 'run' && plan ? plan.text : it.type === 'calf' ? CALF_TEXT : ''];
-    if (it.type === 'run' && it.done) {
-      const t = runTotals(it);
-      rows.push([...base, n(it.warmup), setsText(it), n(t.run), n(t.walk), n(it.cooldown), n(t.total)]);
-    } else rows.push([...base, '', '', '', '', '', '']);
-  }));
-  return rows.map(r => r.map(c => /[",\n]/.test(c) ? `"${String(c).replace(/"/g, '""')}"` : c).join(',')).join('\n');
-}
-// Loads PAST_WORKOUTS once each, filling that week's open slot of the same type (or adding an extra).
-function seedWorkouts(){
-  const S = wkStore(), had = S.seeded.length;
-  PAST_WORKOUTS.forEach(p => {
-    const sig = JSON.stringify(p);
-    if (S.seeded.includes(sig) || !/^\d{4}-\d{2}-\d{2}$/.test(p.date || '')) return;
-    const items = ensureWeek(weekOf(p.date));
-    let slot = items.find(i => i.type === p.type && !i.done && !i.extra);
-    if (!slot) { slot = { id: uid(), type: p.type, extra: true }; items.push(slot); }
-    Object.assign(slot, { done: true, date: p.date });
-    if (p.type === 'run') Object.assign(slot, { warmup: p.warmup || 0, cooldown: p.cooldown || 0, sets: p.sets || [] });
-    S.seeded.push(sig);
-  });
-  if (S.seeded.length !== had) save();
 }
 
 /* ---------- Counter ---------- */
@@ -1787,10 +1537,8 @@ const TEAMS = [
   { key:'nyr', name:'Rangers', match:'Rangers', color:'#0038a8',
     sources:[{ sport:'hockey', league:'nhl', team:'nyr', scoreboard:true }] },
   { key:'lal', name:'Lakers', match:'Lakers', color:'#552583',
-    sources:[{ sport:'basketball', league:'nba', team:'lal', scoreboard:true }] },
-  { key:'van', name:'Vanderbilt', match:'Vanderbilt', color:'#a8894f',
-    sources:[{ sport:'football', league:'college-football', team:'238', label:'Football' },
-             { sport:'basketball', league:'mens-college-basketball', team:'238', label:"Men's basketball" }] }
+    sources:[{ sport:'basketball', league:'nba', team:'lal', scoreboard:true }] }
+  // Vanderbilt (football: team 238 in college-football) is off until football season.
 ];
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports';
 
@@ -1860,7 +1608,7 @@ function renderGames(){
     el.innerHTML = sportsError ? `<p class="err">${esc(sportsError)}</p>` : '<p class="muted">Loading schedules…</p>';
     return;
   }
-  const games = sc.games.slice().sort((a,b) => new Date(a.date) - new Date(b.date));
+  const games = sc.games.filter(g => TEAMS.some(t => t.key === g.team)).sort((a,b) => new Date(a.date) - new Date(b.date));
   const byDay = new Map();
   games.forEach(g => {
     const k = keyOf(new Date(g.date));
@@ -1900,7 +1648,7 @@ function renderGames(){
 /* ---------- Actions ---------- */
 function renderAll(){
   $('#today-label').textContent = new Date().toLocaleDateString([], { weekday:'long', month:'long', day:'numeric' });
-  renderWeather(); renderOutfit(); renderCalendar(); renderUpcoming(); renderTodo(); renderList('friday'); renderList('work'); renderList('watch'); renderWorkouts(); renderCounter(); renderSubs(); renderGames();
+  renderWeather(); renderOutfit(); renderCalendar(); renderUpcoming(); renderTodo(); renderList('friday'); renderList('watch'); renderCounter(); renderSubs(); renderGames();
   renderedDay = todayKey();
 }
 
@@ -1953,47 +1701,6 @@ const actions = {
     tdReset(key); save(); renderTodoTree(key);
   },
   tdCancel(btn){ const key = btn.dataset.list; tdReset(key); renderTodoTree(key); },
-  wkTick(btn, id){
-    const wk = btn.dataset.week, it = (wkStore().weeks[wk] || []).find(x => x.id === id); if (!it) return;
-    if (it.done) {
-      if (!confirm(`Mark “${wkLabel(it.type)}” as not done?`)) return;
-      it.done = false; delete it.date; delete it.sets; delete it.warmup; delete it.cooldown;
-      save(); renderWorkouts(); return;
-    }
-    if (it.type !== 'run') { it.done = true; it.date = wkDefaultDate(wk); save(); renderWorkouts(); return; }
-    ui.wk.open = id; renderWorkouts();
-    const f = $('#workouts form[data-form=wkRun]'); if (f) f.querySelector('[name=ivReps]').focus();
-  },
-  wkEdit(btn, id){ ui.wk.open = id; renderWorkouts(); },
-  wkCancel(){
-    const W = wkStore().weeks;
-    // An extra run that was never saved shouldn't linger
-    Object.keys(W).forEach(k => { W[k] = W[k].filter(i => !(i.extra && !i.done && i.id === ui.wk.open)); });
-    ui.wk.open = null; ui.wk.addPast = false; renderWorkouts();
-  },
-  wkClear(btn, id){
-    const wk = btn.dataset.week, items = wkStore().weeks[wk] || [], it = items.find(x => x.id === id); if (!it) return;
-    if (it.extra) { if (!confirm('Remove this extra run?')) return; wkStore().weeks[wk] = items.filter(x => x.id !== id); }
-    else { it.done = false; delete it.date; delete it.sets; delete it.warmup; delete it.cooldown; }
-    ui.wk.open = null; save(); renderWorkouts();
-  },
-  wkExtra(btn){
-    const wk = btn.dataset.week, it = { id: uid(), type: 'run', extra: true, done: false };
-    ensureWeek(wk).push(it); ui.wk.open = it.id; renderWorkouts();
-  },
-  wkIvAdd(btn){
-    const form = btn.closest('form'), rows = form.querySelector('.iv-rows');
-    rows.insertAdjacentHTML('beforeend', ivRow(null)); rows.lastElementChild.querySelector('input').focus(); updateRunTotal(form);
-  },
-  wkIvRemove(btn){
-    const form = btn.closest('form'), row = btn.closest('.iv');
-    if (form.querySelectorAll('.iv').length > 1) row.remove(); else row.querySelectorAll('input').forEach(i => { i.value = ''; });
-    updateRunTotal(form);
-  },
-  wkTogglePast(){ ui.wk.showPast = !ui.wk.showPast; renderWorkouts(); },
-  wkPastToggle(btn){ const k = btn.dataset.week; ui.wk.pastOpen[k] = !ui.wk.pastOpen[k]; renderWorkouts(); },
-  wkAddPast(){ ui.wk.addPast = true; renderWorkouts(); const i = $('#workouts form[data-form=wkAddWeek] input'); if (i) i.focus(); },
-  wkExport(){ download(`meatloaf-workouts-${todayKey()}.csv`, wkCsv(), 'text/csv'); },
   ctrShowAdd(){ ui.ctr = { adding:true, edit:null }; renderCounter(); const i = $('#counter input[name=title]'); if (i) i.focus(); },
   ctrEdit(_, id){ ui.ctr = { adding:false, edit:id }; renderCounter(); },
   ctrCancel(){ ui.ctr = { adding:false, edit:null }; renderCounter(); },
@@ -2100,6 +1807,19 @@ const actions = {
     state.log[k] = (state.log[k] || []).filter(x => x !== id);
     save(); renderTodo();
   },
+  dayToggle(btn, id){
+    const k = btn.dataset.day, list = state.log[k] || (state.log[k] = []);
+    const t = state.tasks.find(x => x.id === id); if (!t) return;
+    if (list.includes(id)) { state.log[k] = list.filter(x => x !== id); save(); renderTodo(); return; }
+    list.push(id); save();
+    // Fade the row out only when that finishes it (both days ticked)
+    const tk = todayKey(), yk = keyOf(addDays(new Date(), -1));
+    const openLeft = [tk, yk].some(d => ['pending', 'miss'].includes(statusFor(t, d)));
+    const row = btn.closest('.task');
+    if (openLeft || reduceMotion() || !row || row.closest('.daily-done')) { renderTodo(); return; }
+    btn.classList.add('on'); row.classList.add('gone');
+    setTimeout(renderTodo, 320);
+  },
   toggleLog(){ ui.showLog = !ui.showLog; renderTodo(); },
   toggleEditTasks(){ ui.editTasks = !ui.editTasks; renderTodo(); },
   deleteTask(_, id){
@@ -2158,21 +1878,6 @@ const forms = {
     const key = form.dataset.list, f = tdFolders(key).find(x => x.id === form.dataset.id), name = form.elements['name'].value.trim();
     if (f && name) f.name = name;
     tdReset(key); save(); renderTodoTree(key);
-  },
-  wkRun(form){
-    const wk = form.dataset.week, it = (wkStore().weeks[wk] || []).find(x => x.id === form.dataset.id); if (!it) return;
-    const r = readRunForm(form);
-    if (r.err) { r.err.setCustomValidity(r.msg); r.err.reportValidity(); return; }
-    if (!r.sets.length) { const i = form.querySelector('[name=ivReps]'); i.setCustomValidity('Add at least one run/walk set'); i.reportValidity(); return; }
-    const end = keyOf(addDays(parseKey(wk), 6));
-    if (!(r.date >= wk && r.date <= end)) { form.elements['date'].setCustomValidity(`Pick a day from ${weekRange(wk)}`); form.elements['date'].reportValidity(); return; }
-    Object.assign(it, { done: true, date: r.date, warmup: r.warmup, cooldown: r.cooldown, sets: r.sets });
-    ui.wk.open = null; save(); renderWorkouts();
-  },
-  wkAddWeek(form){
-    const d = form.elements['date'].value; if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
-    const wk = weekOf(d); ensureWeeksThrough(wk); ensureWeeksThrough(weekOf(todayKey()));
-    ui.wk.addPast = false; ui.wk.pastOpen[wk] = true; save(); renderWorkouts();
   },
   ctrSave(form){
     const title = form.elements['title'].value.trim(), since = form.elements['since'].value;
@@ -2272,11 +1977,6 @@ document.addEventListener('change', e => {
     if (box) { box.hidden = e.target.value !== 'coming'; if (!box.hidden) box.querySelector('input[name=note]').focus(); }
     return;
   }
-  if (e.target.name === 'planWeek' && e.target.dataset.week) {
-    const S = wkStore(); if (!S.planWeeks) S.planWeeks = {};
-    S.planWeeks[e.target.dataset.week] = parseInt(e.target.value, 10);
-    save(); renderWorkouts(); return;
-  }
   if (e.target.name === 'hasRebate' && e.target.closest('[data-form=subSave]')) {
     const f = e.target.closest('form'), box = f.querySelector('.rebates');
     box.hidden = !e.target.checked;
@@ -2296,8 +1996,6 @@ document.addEventListener('input', e => {
   if (e.target.setCustomValidity) e.target.setCustomValidity('');
   const f = e.target.closest && e.target.closest('[data-form=subSave]');
   if (f && (e.target.name === 'price' || e.target.name === 'rbAmt')) updateNet(f);
-  const rf = e.target.closest && e.target.closest('[data-form=wkRun]');
-  if (rf) updateRunTotal(rf);
 });
 
 $('#import-file').addEventListener('change', async e => {
@@ -2543,7 +2241,6 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 120000);
 
 /* ---------- Start ---------- */
-seedWorkouts();
 importFromHash();
 setupCollapse();
 renderAll();
