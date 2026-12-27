@@ -142,6 +142,12 @@ main{max-width:600px;margin:0 auto;padding:4px 16px 48px}
 .sched-pick .chip{font-size:13px;padding:5px 11px}
 .sched-pick .chip[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .fgroup{margin:0 0 14px}
+.fcat{font-size:13px;font-weight:700;color:var(--ink);margin:10px 0 0;padding-left:2px}
+.fcat small{font-weight:500;color:var(--muted)}
+.ahead .fcat-sm{font-size:12px;font-weight:700;color:var(--muted);margin-top:4px}
+.ahead .fcat-sm:first-child{margin-top:0}
+.chip-s.nowk{border-color:#f6a01a;background:#f6a01a;color:#111}
+.fold-body[hidden]{display:none}
 .fgroup h3{margin:0 0 2px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:flex;justify-content:space-between;gap:10px}
 .fgroup h3 span:last-child{text-transform:none;letter-spacing:0;font-weight:500}
 .fgroup.over h3{color:var(--bad)}
@@ -365,10 +371,10 @@ footer a{color:inherit}
       <div id="friday"></div>
     </section>
 
-    <section class="stop" style="--c:#808183" data-section="watch" aria-labelledby="h-watch">
-      <span class="bullet" aria-hidden="true">M</span>
-      <div class="head"><h2 id="h-watch">Watch</h2><div class="aside" id="watch-aside"></div></div>
-      <div id="watch"></div>
+    <section class="stop" style="--c:#808183" data-section="lists" aria-labelledby="h-lists">
+      <span class="bullet" aria-hidden="true">L</span>
+      <div class="head"><h2 id="h-lists">Lists</h2><div class="aside" id="lists-aside"></div></div>
+      <div id="lists"></div>
     </section>
 
     <section class="stop" style="--c:#00add0" data-section="counter" aria-labelledby="h-counter">
@@ -1068,7 +1074,10 @@ function editableLabel(key, i, where){
 
 /* ---------- Standalone lists (To Do, Watch). To Do keeps its original storage key, 'friday'. ---------- */
 const LISTS = {
-  friday: { placeholder: 'Add a to-do', doneWord: 'Done', empty: 'Nothing on your to-do list.', folderHint: 'Category name, like Home or Errands' },
+  friday: { placeholder: 'Add a to-do', doneWord: 'Done', empty: 'Nothing on your to-do list.', folderHint: 'Category name, like Home or Errands',
+            schedulable: true, item: 'to-do', folder: 'category', sub: 'subcategory', newFolder: 'New category', count: n => `${n} to go` },
+  lists:  { placeholder: 'Add an item', doneWord: 'Done', empty: 'No lists yet. Tap New list to start one.', folderHint: 'List name, like Groceries or Gift ideas',
+            schedulable: false, item: 'item', folder: 'list', sub: 'sub-list', newFolder: 'New list', count: n => `${n} item${n === 1 ? '' : 's'}` },
   work:   { placeholder: 'Add a work to-do', doneWord: 'Done', empty: 'Nothing on your work list.', folderHint: 'Category name, like a project or client' },
   watch:  { placeholder: 'Add a show or movie', doneWord: 'Watched', empty: 'Nothing on the watch list.' }
 };
@@ -1080,6 +1089,7 @@ function renderList(key){
   if (TREES.includes(key)) return renderTodoTree(key);
   const cfg = LISTS[key];
   const el = document.getElementById(key), aside = document.getElementById(key + '-aside');
+  if (!el || !aside) return;
   const items = listItems(key);
   const open = items.filter(i => !i.done);
   const done = items.filter(i => i.done).sort((a,b) => (b.doneAt || 0) - (a.doneAt || 0));
@@ -1139,7 +1149,7 @@ function renderList(key){
       </div>
       <div class="row" style="flex-wrap:nowrap">
         ${kindSeg('kind', ui.watchKind)}
-        <input class="field" name="service" list="svc-list" placeholder="Service (optional)" maxlength="40" autocapitalize="words" style="flex:1;min-width:0" aria-label="Streaming service">
+        <input class="field" name="service" list="svc-list" placeholder="Service" maxlength="40" autocapitalize="words" style="flex:1;min-width:0" aria-label="Streaming service">
       </div>
       <div class="row">${availSeg('avail', 'out')}</div>
       ${comingFields(null, false)}
@@ -1163,7 +1173,7 @@ function renderList(key){
 }
 
 /* ---------- To Do trees (categories inside categories). Used by To Do ('friday') and Work To-Do ('work'). ---------- */
-const TREES = ['friday'];   // Work To-Do ('work') was removed; its saved items are kept
+const TREES = ['friday', 'lists'];   // Work To-Do ('work') was removed; its saved items are kept
 const tdUi = key => ui.td[key] || (ui.td[key] = { menu:null, newIn:undefined, addIn:null, renameId:null });
 function tdFolders(key){
   if (!state.listFolders) state.listFolders = {};
@@ -1182,15 +1192,16 @@ function tdPath(key, id){
 function tdReset(key){ Object.assign(tdUi(key), { menu:null, newIn:undefined, addIn:null, renameId:null }); }
 function tdItemHtml(key, i, where){
   where = where || 'list';
-  const st = schedStatus(i), meta = [];
-  if (st) meta.push(`<button class="chip-s${st.over ? ' over' : st.now ? ' now' : ''}" data-action="schedOpen" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Scheduled: ${esc(st.long)}. Change">${esc(st.label)}</button>`);
-  if (where === 'focus' && i.folder) meta.push(`<span>${esc(tdPath(key, i.folder))}</span>`);
+  const canSched = !!LISTS[key].schedulable;
+  const st = canSched ? schedStatus(i) : null, meta = [];
+  if (st) meta.push(`<button class="chip-s${st.over ? ' over' : st.kind === 'now' ? ' nowk' : st.now ? ' now' : ''}" data-action="schedOpen" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Scheduled: ${esc(st.long)}. Change">${esc(st.label)}</button>`);
+  if (where === 'focus' && i.folder) { const sub = catSub(key, i.folder); if (sub) meta.push(`<span>${esc(sub)}</span>`); }
   if (isEditing(key, i.id, where)) return itemEditForm(key, i, where);
   const open = ui.sched && ui.sched.list === key && ui.sched.id === i.id && ui.sched.where === where;
   return `<div class="task${st && st.over ? ' over' : ''}">
       <button class="box" data-action="listCheck" data-list="${key}" data-id="${i.id}" aria-label="Mark “${esc(i.title)}” done"></button>
       <span class="lblwrap">${editableLabel(key, i, where)}${meta.length ? `<span class="meta">${meta.join('')}</span>` : ''}</span>
-      ${st ? '' : `<button class="sched-btn" data-action="schedOpen" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Schedule “${esc(i.title)}” for this week or a month" aria-expanded="${open}">${CAL_ICON}</button>`}
+      ${st || !canSched ? '' : `<button class="sched-btn" data-action="schedOpen" data-list="${key}" data-id="${i.id}" data-where="${where}" aria-label="Schedule “${esc(i.title)}”: now, this week, a month or long-term" aria-expanded="${open}">${CAL_ICON}</button>`}
       ${where === 'list' ? `<button class="xbtn" data-action="listDelete" data-list="${key}" data-id="${i.id}" aria-label="Delete “${esc(i.title)}”">×</button>` : ''}
     </div>${open ? schedPicker(key, i, where) : ''}`;
 }
@@ -1203,7 +1214,7 @@ function tdAddForm(key, folder, placeholder){
 }
 function tdFolderForm(key, parent){
   return `<form data-form="tdFolder" data-list="${key}" data-parent="${parent || ''}" class="row" style="margin:8px 0 10px">
-      <input class="field" name="name" placeholder="${parent ? 'Subcategory name' : LISTS[key].folderHint}" maxlength="60" required style="flex:1" aria-label="Category name">
+      <input class="field" name="name" placeholder="${parent ? `${LISTS[key].sub[0].toUpperCase() + LISTS[key].sub.slice(1)} name` : LISTS[key].folderHint}" maxlength="60" required style="flex:1" aria-label="Category name">
       <button class="btn solid sm" type="submit">Add</button>
       <button class="linkbtn" type="button" data-action="tdCancel" data-list="${key}">Cancel</button>
     </form>`;
@@ -1220,8 +1231,8 @@ function tdFolderHtml(key, f){
       <button class="xbtn" data-action="tdMenu" ${a} aria-label="Options for ${esc(f.name)}" aria-expanded="${U.menu === f.id}">⋯</button>
     </div>`;
   if (U.menu === f.id) h += `<div class="row fold-menu">
-      <button class="btn sm" data-action="tdAdd" ${a}>Add to-do</button>
-      <button class="btn sm" data-action="tdNewFolder" ${a}>Add subcategory</button>
+      <button class="btn sm" data-action="tdAdd" ${a}>Add ${LISTS[key].item}</button>
+      <button class="btn sm" data-action="tdNewFolder" ${a}>Add ${LISTS[key].sub}</button>
       <button class="linkbtn" data-action="tdRename" ${a}>Rename</button>
       <button class="linkbtn" data-action="tdDeleteFolder" ${a}>Delete</button>
     </div>`;
@@ -1235,7 +1246,7 @@ function tdFolderHtml(key, f){
     if (U.addIn === f.id) body += tdAddForm(key, f.id, `Add to ${f.name}`);
     body += tdKids(key, f.id).map(k => tdFolderHtml(key, k)).join('');
     if (U.newIn === f.id) body += tdFolderForm(key, f.id);
-    if (!body) body = `<p class="note" style="margin:2px 0 10px">Empty. Tap ⋯ to add a to-do or a subcategory.</p>`;
+    if (!body) body = `<p class="note" style="margin:2px 0 10px">Empty. Tap ⋯ to add ${LISTS[key].item === 'item' ? 'an item' : 'a to-do'} or a ${LISTS[key].sub}.</p>`;
     h += `<div class="fold-body">${body}</div>`;
   }
   return h + '</div>';
@@ -1249,16 +1260,24 @@ function renderTodoTree(key){
   items.forEach(i => { if (i.folder && !known.has(i.folder)) i.folder = null; });
   const open = items.filter(i => !i.done);
   const done = items.filter(i => i.done).sort((a,b) => (b.doneAt || 0) - (a.doneAt || 0));
-  aside.textContent = open.length ? `${open.length} to go` : '';
+  aside.textContent = open.length ? cfg.count(open.length) : '';
   const loose = open.filter(i => !i.folder);
   const roots = tdKids(key, null);
   const showDone = ui.showDone[key];
-  let html = loose.map(i => tdItemHtml(key, i)).join('');
+  let html = '';
+  if (key === 'lists') {
+    const wOpen = state.watchFold !== false;
+    html += `<div class="fold">
+      <div class="fold-row"><button class="fold-name" data-action="watchFold" aria-expanded="${wOpen}">
+        <span class="chev sm${wOpen ? '' : ' shut'}" aria-hidden="true"></span><span class="nm">Watch</span><span class="cnt" id="watch-aside"></span></button></div>
+      <div class="fold-body"${wOpen ? '' : ' hidden'}><div id="watch"></div></div></div>`;
+  }
+  html += loose.map(i => tdItemHtml(key, i)).join('');
   html += roots.map(f => tdFolderHtml(key, f)).join('');
-  if (!loose.length && !roots.length) html += `<p class="muted">${cfg.empty}</p>`;
+  if (!loose.length && !roots.length && key !== 'lists') html += `<p class="muted">${cfg.empty}</p>`;
   html += tdAddForm(key, null, cfg.placeholder);
   html += U.newIn === null ? tdFolderForm(key, null)
-    : `<button class="linkbtn" data-action="tdNewFolder" data-list="${key}">New category</button>`;
+    : `<button class="linkbtn" data-action="tdNewFolder" data-list="${key}">${cfg.newFolder}</button>`;
   if (done.length) {
     html += `<div class="row" style="margin-top:10px">
         <button class="linkbtn" data-action="listToggleDone" data-list="${key}">${showDone ? 'Hide' : 'Show'} done (${done.length})</button>
@@ -1272,6 +1291,7 @@ function renderTodoTree(key){
         </span></div>`).join('')}</div>`;
   }
   el.innerHTML = html;
+  if (key === 'lists') renderList('watch');
 }
 
 /* ---------- Scheduling: put a to-do on this week (Mon–Sun) or a month (this one + next 5) ---------- */
@@ -1293,7 +1313,10 @@ function monthName(m, style){
 const monthsWindow = () => [0, 1, 2, 3, 4, 5].map(n => addMonthsKey(curMonth(), n));
 // Status of a to-do's schedule right now: this week, this month, a later month, or overdue.
 function schedStatus(i){
-  const s = i.sched; if (!s || !s.key) return null;
+  const s = i.sched; if (!s || !s.kind) return null;
+  if (s.kind === 'now') return { kind: 'now', label: 'Now', long: 'now (today or tomorrow)' };
+  if (s.kind === 'long') return { kind: 'long', label: 'Long-term', long: 'long-term' };
+  if (!s.key) return null;
   if (s.kind === 'week') {
     const cw = weekOf(todayKey());
     if (s.key < cw) return { over: true, kind: 'week', label: `Overdue: wk of ${weekRange(s.key).split(/[–-]/)[0].trim()}`, long: `the week of ${weekRange(s.key)}, now overdue` };
@@ -1308,43 +1331,74 @@ function schedStatus(i){
 function schedPicker(key, i, where){
   const s = i.sched || {}, cw = weekOf(todayKey());
   const chip = (kind, k, label) => `<button class="chip" data-action="schedSet" data-list="${key}" data-id="${i.id}" data-kind="${kind}" data-key="${k}"
-      aria-pressed="${s.kind === kind && s.key === k}">${label}</button>`;
+      aria-pressed="${s.kind === kind && (s.key || '') === k}">${label}</button>`;
   return `<div class="sched-pick" role="group" aria-label="Schedule “${esc(i.title)}”">
+      ${chip('now', '', 'Now')}
       ${chip('week', cw, `This week (${weekRange(cw)})`)}
       ${monthsWindow().map(m => chip('month', m, monthName(m))).join('')}
+      ${chip('long', '', 'Long-term')}
       ${i.sched ? `<button class="chip" data-action="schedSet" data-list="${key}" data-id="${i.id}" data-kind="" data-key="">Unschedule</button>` : ''}
       <button class="linkbtn" data-action="schedClose">Close</button>
     </div>`;
 }
 function scheduledItems(){
   const out = [];
-  TREES.forEach(key => listItems(key).forEach(i => { if (!i.done && i.sched && i.sched.key) out.push({ key, i, st: schedStatus(i) }); }));
+  TREES.filter(k => LISTS[k].schedulable).forEach(key => listItems(key).forEach(i => {
+    if (i.done || !i.sched) return;
+    const st = schedStatus(i); if (st) out.push({ key, i, st });
+  }));
   return out;
+}
+// Top-level category of a to-do, and the rest of its path below that.
+function catRoot(key, fid){
+  let f = tdFolders(key).find(x => x.id === fid), guard = 0;
+  while (f && f.parent && guard++ < 50) { const p = tdFolders(key).find(x => x.id === f.parent); if (!p) break; f = p; }
+  return f || null;
+}
+function catSub(key, fid){
+  const r = catRoot(key, fid); if (!r || r.id === fid) return '';
+  return tdPath(key, fid).slice(r.name.length + 3);
+}
+function byCategory(list){
+  const groups = new Map();
+  list.forEach(x => {
+    const r = x.i.folder ? catRoot(x.key, x.i.folder) : null, k = r ? r.id : '';
+    if (!groups.has(k)) groups.set(k, { name: r ? r.name : 'No category', none: !r, items: [] });
+    groups.get(k).items.push(x);
+  });
+  return [...groups.values()].sort((a, b) => a.none - b.none || a.name.localeCompare(b.name));
 }
 function renderFocus(){
   const el = document.getElementById('focus'); if (!el) return;
   const aside = document.getElementById('focus-aside');
   const all = scheduledItems(), cw = weekOf(todayKey()), cm = curMonth();
   const byTitle = (a, b) => a.i.title.localeCompare(b.i.title);
+  const nowList = all.filter(x => x.st.kind === 'now').sort(byTitle);
   const over = all.filter(x => x.st.over).sort(byTitle);
   const week = all.filter(x => x.st.kind === 'week' && x.st.now).sort(byTitle);
   const month = all.filter(x => x.st.kind === 'month' && x.st.now).sort(byTitle);
-  const later = all.filter(x => !x.st.over && !x.st.now);
-  aside.textContent = over.length ? `${over.length} overdue` : '';
+  const later = all.filter(x => x.st.kind === 'month' && !x.st.over && !x.st.now);
+  const longList = all.filter(x => x.st.kind === 'long').sort(byTitle);
+  aside.textContent = over.length ? `${over.length} overdue` : nowList.length ? `${nowList.length} for now` : '';
   aside.style.color = over.length ? 'var(--bad)' : '';
-  const rows = list => list.map(x => tdItemHtml(x.key, x.i, 'focus')).join('');
+  const rows = list => byCategory(list).map((g, n, arr) =>
+    (arr.length > 1 || !g.none ? `<div class="fcat">${esc(g.name)}</div>` : '') + g.items.map(x => tdItemHtml(x.key, x.i, 'focus')).join('')).join('');
   const group = (cls, title, right, list, empty) => `<div class="fgroup${cls}"><h3><span>${title}</span><span>${right}</span></h3>
       ${list.length ? `<div>${rows(list)}</div>` : `<p class="note" style="margin:4px 0 0">${empty}</p>`}</div>`;
   let html = '';
+  html += group('', 'Now', 'Today and tomorrow', nowList, 'Nothing set for now. Tap the calendar next to a to-do and pick Now.');
   if (over.length) html += group(' over', 'Overdue', '', over, '');
-  html += group('', 'This week', weekRange(cw), week, 'Nothing set for this week. Tap the calendar next to any to-do.');
+  html += group('', 'This week', weekRange(cw), week, 'Nothing set for this week.');
   html += group('', monthName(cm, 'long').replace(/ \d{4}$/, ''), 'This month', month, 'Nothing set as a focus for this month.');
   const ahead = monthsWindow().slice(1).map(m => {
-    const its = later.filter(x => x.i.sched.kind === 'month' && x.i.sched.key === m).sort(byTitle);
+    const its = later.filter(x => x.i.sched.key === m).sort(byTitle), gs = byCategory(its);
     return `<div class="m">${monthName(m)}${its.length ? `<small>${its.length} item${its.length === 1 ? '' : 's'}</small>` : ''}</div>
-      <div class="items">${its.length ? its.map(x => esc(x.i.title)).join('<br>') : '<span class="none">Nothing yet</span>'}</div>`;
+      <div class="items">${its.length ? gs.map(g => (gs.length > 1 || !g.none ? `<div class="fcat-sm">${esc(g.name)}</div>` : '') + g.items.map(x => esc(x.i.title)).join('<br>')).join('') : '<span class="none">Nothing yet</span>'}</div>`;
   }).join('');
   html += `<div class="fgroup"><h3><span>Months ahead</span><span>${monthName(addMonthsKey(cm, 1))} – ${monthName(addMonthsKey(cm, 5))}</span></h3><div class="ahead">${ahead}</div></div>`;
+  const ltOpen = !!ui.ltOpen;
+  html += `<div class="fgroup"><h3><span>Long-term</span><span>${longList.length ? `<button class="linkbtn" data-action="ltToggle" style="padding:0;font-size:13px">${ltOpen ? 'Hide' : `Show ${longList.length}`}</button>` : ''}</span></h3>
+    ${!longList.length ? '<p class="note" style="margin:4px 0 0">Nothing set as long-term.</p>' : ltOpen ? `<div>${rows(longList)}</div>` : ''}</div>`;
   el.innerHTML = html;
 }
 
@@ -1648,7 +1702,7 @@ function renderGames(){
 /* ---------- Actions ---------- */
 function renderAll(){
   $('#today-label').textContent = new Date().toLocaleDateString([], { weekday:'long', month:'long', day:'numeric' });
-  renderWeather(); renderOutfit(); renderCalendar(); renderUpcoming(); renderTodo(); renderList('friday'); renderList('watch'); renderCounter(); renderSubs(); renderGames();
+  renderWeather(); renderOutfit(); renderCalendar(); renderUpcoming(); renderTodo(); renderList('friday'); renderList('lists'); renderCounter(); renderSubs(); renderGames();
   renderedDay = todayKey();
 }
 
@@ -1750,11 +1804,13 @@ const actions = {
     ui.sched = same ? null : { list: key, id, where };
     renderList(key); renderFocus();
   },
+  ltToggle(){ ui.ltOpen = !ui.ltOpen; renderFocus(); },
+  watchFold(){ state.watchFold = state.watchFold === false; save(); renderTodoTree('lists'); },
   schedClose(){ const k = ui.sched && ui.sched.list; ui.sched = null; if (k) renderList(k); renderFocus(); },
   schedSet(btn, id){
     const key = btn.dataset.list, it = listItems(key).find(x => x.id === id); if (!it) return;
     const kind = btn.dataset.kind, k = btn.dataset.key;
-    if (kind && k) it.sched = { kind, key: k }; else delete it.sched;
+    if (kind) it.sched = k ? { kind, key: k } : { kind }; else delete it.sched;
     ui.sched = null; save(); renderList(key); renderFocus();
   },
   listCheck(btn, id){
